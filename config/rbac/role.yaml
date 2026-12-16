@@ -1,0 +1,47 @@
+---
+apiVersion: rbac.authorization.k8s.io/v1
+kind: ClusterRole
+metadata:
+  name: manager-role
+rules:
+- apiGroups:
+  - platform.skquad.ai
+  resources:
+  - apiservers
+  - embedders
+  - llmgateways
+  - skquadplatforms
+  - toolgateways
+  - webconsoles
+  verbs:
+  - create
+  - delete
+  - get
+  - list
+  - patch
+  - update
+  - watch
+- apiGroups:
+  - platform.skquad.ai
+  resources:
+  - apiservers/finalizers
+  - embedders/finalizers
+  - llmgateways/finalizers
+  - skquadplatforms/finalizers
+  - toolgateways/finalizers
+  - webconsoles/finalizers
+  verbs:
+  - update
+- apiGroups:
+  - platform.skquad.ai
+  resources:
+  - apiservers/status
+  - embedders/status
+  - llmgateways/status
+  - skquadplatforms/status
+  - toolgateways/status
+  - webconsoles/status
+  verbs:
+  - get
+  - patch
+  - update

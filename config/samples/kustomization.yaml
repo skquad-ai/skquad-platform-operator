@@ -1,0 +1,9 @@
+## Append samples of your project ##
+resources:
+- platform_v1alpha1_skquadplatform.yaml
+- platform_v1alpha1_apiserver.yaml
+- platform_v1alpha1_llmgateway.yaml
+- platform_v1alpha1_toolgateway.yaml
+- platform_v1alpha1_embedder.yaml
+- platform_v1alpha1_webconsole.yaml
+# +kubebuilder:scaffold:manifestskustomizesamples

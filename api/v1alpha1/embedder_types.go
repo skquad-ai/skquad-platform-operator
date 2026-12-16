@@ -25,17 +25,17 @@ import (
 
 // EmbedderSpec defines the desired state of Embedder.
 type EmbedderSpec struct {
-	// INSERT ADDITIONAL SPEC FIELDS - desired state of cluster
-	// Important: Run "make" to regenerate code after modifying this file
+	ComponentSpec `json:",inline"`
 
-	// Foo is an example field of Embedder. Edit embedder_types.go to remove/update
-	Foo string `json:"foo,omitempty"`
+	// DevicePaths are host devices mounted for GPU inference, such as
+	// /dev/dri or /dev/kfd. Empty means CPU only.
+	// +optional
+	DevicePaths []string `json:"devicePaths,omitempty"`
 }
 
 // EmbedderStatus defines the observed state of Embedder.
 type EmbedderStatus struct {
-	// INSERT ADDITIONAL STATUS FIELD - define observed state of cluster
-	// Important: Run "make" to regenerate code after modifying this file
+	ComponentStatus `json:",inline"`
 }
 
 // +kubebuilder:object:root=true

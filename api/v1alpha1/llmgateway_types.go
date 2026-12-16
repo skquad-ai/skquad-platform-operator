@@ -25,17 +25,17 @@ import (
 
 // LlmGatewaySpec defines the desired state of LlmGateway.
 type LlmGatewaySpec struct {
-	// INSERT ADDITIONAL SPEC FIELDS - desired state of cluster
-	// Important: Run "make" to regenerate code after modifying this file
+	ComponentSpec `json:",inline"`
 
-	// Foo is an example field of LlmGateway. Edit llmgateway_types.go to remove/update
-	Foo string `json:"foo,omitempty"`
+	// MasterKeySecret holds the LiteLLM master key. The upstream chart
+	// default is a development key.
+	// +optional
+	MasterKeySecret *SecretKeyRef `json:"masterKeySecret,omitempty"`
 }
 
 // LlmGatewayStatus defines the observed state of LlmGateway.
 type LlmGatewayStatus struct {
-	// INSERT ADDITIONAL STATUS FIELD - define observed state of cluster
-	// Important: Run "make" to regenerate code after modifying this file
+	ComponentStatus `json:",inline"`
 }
 
 // +kubebuilder:object:root=true

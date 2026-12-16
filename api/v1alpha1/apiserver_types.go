@@ -25,17 +25,16 @@ import (
 
 // ApiServerSpec defines the desired state of ApiServer.
 type ApiServerSpec struct {
-	// INSERT ADDITIONAL SPEC FIELDS - desired state of cluster
-	// Important: Run "make" to regenerate code after modifying this file
+	ComponentSpec `json:",inline"`
 
-	// Foo is an example field of ApiServer. Edit apiserver_types.go to remove/update
-	Foo string `json:"foo,omitempty"`
+	// SessionKeysSecret seals the web session cookie.
+	// +optional
+	SessionKeysSecret *SecretKeyRef `json:"sessionKeysSecret,omitempty"`
 }
 
 // ApiServerStatus defines the observed state of ApiServer.
 type ApiServerStatus struct {
-	// INSERT ADDITIONAL STATUS FIELD - define observed state of cluster
-	// Important: Run "make" to regenerate code after modifying this file
+	ComponentStatus `json:",inline"`
 }
 
 // +kubebuilder:object:root=true

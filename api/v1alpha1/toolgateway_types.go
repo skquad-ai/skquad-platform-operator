@@ -25,17 +25,22 @@ import (
 
 // ToolGatewaySpec defines the desired state of ToolGateway.
 type ToolGatewaySpec struct {
-	// INSERT ADDITIONAL SPEC FIELDS - desired state of cluster
-	// Important: Run "make" to regenerate code after modifying this file
+	ComponentSpec `json:",inline"`
 
-	// Foo is an example field of ToolGateway. Edit toolgateway_types.go to remove/update
-	Foo string `json:"foo,omitempty"`
+	// InternalTokenSecret holds the token the API server presents to the
+	// gateway's internal API.
+	// +optional
+	InternalTokenSecret *SecretKeyRef `json:"internalTokenSecret,omitempty"`
+
+	// ClusterCIDRs are carved out of the gateway's public egress allowance.
+	// Left empty on kind or minikube, the gateway never reaches Ready.
+	// +optional
+	ClusterCIDRs []string `json:"clusterCIDRs,omitempty"`
 }
 
 // ToolGatewayStatus defines the observed state of ToolGateway.
 type ToolGatewayStatus struct {
-	// INSERT ADDITIONAL STATUS FIELD - define observed state of cluster
-	// Important: Run "make" to regenerate code after modifying this file
+	ComponentStatus `json:",inline"`
 }
 
 // +kubebuilder:object:root=true

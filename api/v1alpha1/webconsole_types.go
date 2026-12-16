@@ -25,17 +25,16 @@ import (
 
 // WebConsoleSpec defines the desired state of WebConsole.
 type WebConsoleSpec struct {
-	// INSERT ADDITIONAL SPEC FIELDS - desired state of cluster
-	// Important: Run "make" to regenerate code after modifying this file
+	ComponentSpec `json:",inline"`
 
-	// Foo is an example field of WebConsole. Edit webconsole_types.go to remove/update
-	Foo string `json:"foo,omitempty"`
+	// OIDCSecret holds the console's OIDC client secret.
+	// +optional
+	OIDCSecret *SecretKeyRef `json:"oidcSecret,omitempty"`
 }
 
 // WebConsoleStatus defines the observed state of WebConsole.
 type WebConsoleStatus struct {
-	// INSERT ADDITIONAL STATUS FIELD - define observed state of cluster
-	// Important: Run "make" to regenerate code after modifying this file
+	ComponentStatus `json:",inline"`
 }
 
 // +kubebuilder:object:root=true

@@ -17,13 +17,177 @@ limitations under the License.
 package v1alpha1
 
 import (
+	corev1 "k8s.io/api/core/v1"
+	"k8s.io/apimachinery/pkg/api/resource"
 	metav1 "k8s.io/apimachinery/pkg/apis/meta/v1"
 )
 
-// EDIT THIS FILE!  THIS IS SCAFFOLDING FOR YOU TO OWN!
-// NOTE: json tags are required.  Any new fields you add must have json tags for the fields to be serialized.
+// Install phases, in the order the reconciler runs them. Postgres must be
+// ready before the api-server and llm-gateway, which both run migrations
+// during startup and exit if the database is unreachable.
+const (
+	PhaseBase      = "Base"
+	PhaseDatabase  = "Database"
+	PhaseControl   = "ControlPlane"
+	PhaseToolPlane = "ToolPlane"
+	PhaseInterface = "Interface"
+	PhaseExtras    = "Extras"
+	PhaseReady     = "Ready"
+)
+
+// DatabaseMode selects where the control plane's Postgres comes from.
+// +kubebuilder:validation:Enum=Bundled;External
+type DatabaseMode string
+
+const (
+	// DatabaseBundled runs the pgvector StatefulSet this operator owns.
+	DatabaseBundled DatabaseMode = "Bundled"
+	// DatabaseExternal points at a Postgres someone else operates.
+	DatabaseExternal DatabaseMode = "External"
+)
+
+// Profile selects which components a platform runs. Per-component Enabled
+// overrides it.
+// +kubebuilder:validation:Enum=minimal;standard;complete
+type Profile string
+
+const (
+	ProfileMinimal  Profile = "minimal"
+	ProfileStandard Profile = "standard"
+	ProfileComplete Profile = "complete"
+)
+
+// BundledDatabaseSpec sizes the Postgres this operator runs. The image is
+// pgvector, not stock Postgres: the control plane's memory search needs the
+// vector extension.
+type BundledDatabaseSpec struct {
+	// +kubebuilder:default="10Gi"
+	// +optional
+	StorageSize resource.Quantity `json:"storageSize,omitempty"`
+
+	// StorageClassName empty means the cluster default.
+	// +optional
+	StorageClassName *string `json:"storageClassName,omitempty"`
+
+	// +optional
+	Resources corev1.ResourceRequirements `json:"resources,omitempty"`
+
+	// +kubebuilder:validation:Pattern=`^sha256:[a-f0-9]{64}$`
+	// +optional
+	ImageDigest string `json:"imageDigest,omitempty"`
+}
+
+// DatabaseSpec is a discriminated union. It is required, and the CEL rule
+// makes the unusable combinations unrepresentable rather than leaving them
+// to fail at reconcile time: a platform with no database can never converge,
+// because the api-server runs its migrations during construction.
+// +kubebuilder:validation:XValidation:rule="self.mode == 'External' ? has(self.external) : !has(self.external)",message="external is required when mode is External and must be absent when mode is Bundled"
+// +kubebuilder:validation:XValidation:rule="self.mode == 'Bundled' || !has(self.bundled)",message="bundled may only be set when mode is Bundled"
+type DatabaseSpec struct {
+	// +kubebuilder:default=Bundled
+	Mode DatabaseMode `json:"mode"`
+
+	// +optional
+	Bundled *BundledDatabaseSpec `json:"bundled,omitempty"`
+
+	// External names the Secret holding the connection URL.
+	// +optional
+	External *SecretKeyRef `json:"external,omitempty"`
+}
+
+// ComponentsSpec holds every component's sizing and placement. Components
+// are defined here rather than as CRs of their own: nobody applies an
+// api-server independently of the platform it belongs to. The CRs users do
+// author on their own -- Squad and Agent -- stay separate, upstream.
+type ComponentsSpec struct {
+	// +optional
+	ApiServer ApiServerSpec `json:"apiServer,omitempty"`
+
+	// +optional
+	LlmGateway LlmGatewaySpec `json:"llmGateway,omitempty"`
+
+	// +optional
+	ToolGateway ToolGatewaySpec `json:"toolGateway,omitempty"`
+
+	// +optional
+	WebConsole WebConsoleSpec `json:"webConsole,omitempty"`
+
+	// +optional
+	Embedder EmbedderSpec `json:"embedder,omitempty"`
+
+	// +optional
+	Operator OperatorSpec `json:"operator,omitempty"`
+
+	// +optional
+	BrowserService BrowserServiceSpec `json:"browserService,omitempty"`
+
+	// +optional
+	TerminalService TerminalServiceSpec `json:"terminalService,omitempty"`
+
+	// +optional
+	AgentEgress AgentEgressSpec `json:"agentEgress,omitempty"`
+
+	// +optional
+	K8sMcp K8sMcpSpec `json:"k8sMcp,omitempty"`
+}
+
+// OIDCSpec is the identity provider the control plane trusts. Required
+// whenever AuthMode is oidc, which today is always: the api-server exits at
+// startup when either value is missing.
+//
+// The issuer is resolved over the network during startup (OIDC discovery),
+// so it has to be reachable from inside the cluster. An air-gapped install
+// needs an issuer inside the air gap.
+type OIDCSpec struct {
+	// +kubebuilder:validation:MinLength=1
+	Issuer string `json:"issuer"`
+
+	// +kubebuilder:validation:MinLength=1
+	Audience string `json:"audience"`
+
+	// ClientSecret holds the web console's OIDC client credentials.
+	// +optional
+	ClientSecret *SecretKeyRef `json:"clientSecret,omitempty"`
+}
+
+// BreakGlassSpec is the emergency login path. It is not an auth mode: it
+// runs alongside OIDC, and the control plane toggles it independently.
+// Enabling it with no allowedCIDRs is refused rather than defaulted,
+// because the default that suggests itself is "from anywhere".
+// +kubebuilder:validation:XValidation:rule="!self.enabled || (has(self.allowedCIDRs) && size(self.allowedCIDRs) > 0)",message="allowedCIDRs must list at least one network when break-glass is enabled"
+// +kubebuilder:validation:XValidation:rule="!self.enabled || has(self.credentialsSecret)",message="credentialsSecret is required when break-glass is enabled"
+type BreakGlassSpec struct {
+	// +kubebuilder:default=false
+	Enabled bool `json:"enabled"`
+
+	// +kubebuilder:default=breakglass
+	// +optional
+	Username string `json:"username,omitempty"`
+
+	// +kubebuilder:default="60m"
+	// +optional
+	TokenTTL string `json:"tokenTTL,omitempty"`
+
+	// +kubebuilder:validation:Minimum=1
+	// +kubebuilder:default=5
+	// +optional
+	MaxAttempts int32 `json:"maxAttempts,omitempty"`
+
+	// +kubebuilder:default="15m"
+	// +optional
+	Window string `json:"window,omitempty"`
+
+	// AllowedCIDRs are the source networks that may use break-glass.
+	// +optional
+	AllowedCIDRs []string `json:"allowedCIDRs,omitempty"`
+
+	// CredentialsSecret holds the password hash and the JWT signing key.
+	// +optional
+	CredentialsSecret *SecretKeyRef `json:"credentialsSecret,omitempty"`
+}
 
 // SkquadPlatformSpec defines the desired state of SkquadPlatform.
+// +kubebuilder:validation:XValidation:rule="self.authMode != 'oidc' || has(self.oidc)",message="oidc is required when authMode is oidc"
 type SkquadPlatformSpec struct {
 	// Version is the upstream skquad release this platform tracks.
 	// +kubebuilder:validation:MinLength=1
@@ -34,29 +198,52 @@ type SkquadPlatformSpec struct {
 	// +optional
 	Registry string `json:"registry,omitempty"`
 
-	// AuthMode for the control plane. Upstream also accepts "dev", which
-	// makes every caller a platform admin and, with allowRemote, every pod
-	// in the cluster one as well. It is deliberately not representable here.
-	// +kubebuilder:validation:Enum=oidc;breakglass
+	// AuthMode for the control plane. The control plane accepts only "dev"
+	// and "oidc"; "dev" makes every caller a platform admin and, with
+	// allowRemote, every pod in the cluster one as well, so it is
+	// deliberately not representable here. That leaves one legal value --
+	// the field stays an enum so a second mode can be added without a
+	// breaking change.
+	// +kubebuilder:validation:Enum=oidc
 	// +kubebuilder:default=oidc
 	AuthMode string `json:"authMode"`
 
-	// Database the control plane uses, referenced by Secret.
+	// OIDC is the identity provider the control plane trusts.
 	// +optional
-	Database *SecretKeyRef `json:"database,omitempty"`
+	OIDC *OIDCSpec `json:"oidc,omitempty"`
 
-	// InstallOrder is the sequence components are brought up in. Each waits
-	// for the one before it to report Ready, which is the ordering upstream's
-	// Helm chart does not give you.
-	// +kubebuilder:default={"LlmGateway","ToolGateway","ApiServer","Embedder","WebConsole"}
+	// BreakGlass is the emergency login path, off unless asked for. It is
+	// orthogonal to AuthMode, not an alternative to it.
 	// +optional
-	InstallOrder []string `json:"installOrder,omitempty"`
+	BreakGlass *BreakGlassSpec `json:"breakGlass,omitempty"`
 
-	// ComponentSelector picks up the component CRs this platform owns, the
-	// way a Prometheus CR selects ServiceMonitors. Nil means components in
-	// the platform's own namespace.
+	// Database the control plane uses.
+	Database DatabaseSpec `json:"database"`
+
+	// Profile selects the component set. minimal is the control plane and
+	// its gateways; standard adds the console and embedder; complete adds
+	// the browser, terminal and egress components.
+	// +kubebuilder:default=standard
 	// +optional
-	ComponentSelector *metav1.LabelSelector `json:"componentSelector,omitempty"`
+	Profile Profile `json:"profile,omitempty"`
+
+	// +optional
+	Components ComponentsSpec `json:"components,omitempty"`
+}
+
+// ComponentState is one component's observed state, reported here because
+// components have no CR of their own to carry status.
+type ComponentState struct {
+	// +kubebuilder:validation:MinLength=1
+	Name string `json:"name"`
+
+	// +optional
+	Ready bool `json:"ready,omitempty"`
+
+	// +listType=map
+	// +listMapKey=type
+	// +optional
+	Conditions []metav1.Condition `json:"conditions,omitempty"`
 }
 
 // SkquadPlatformStatus defines the observed state of SkquadPlatform.
@@ -66,7 +253,7 @@ type SkquadPlatformStatus struct {
 	// +optional
 	Conditions []metav1.Condition `json:"conditions,omitempty"`
 
-	// Phase names the component currently being reconciled.
+	// Phase names the install phase currently being reconciled.
 	// +optional
 	Phase string `json:"phase,omitempty"`
 
@@ -74,14 +261,21 @@ type SkquadPlatformStatus struct {
 	// +optional
 	ComponentsReady string `json:"componentsReady,omitempty"`
 
+	// +listType=map
+	// +listMapKey=name
+	// +optional
+	Components []ComponentState `json:"components,omitempty"`
+
 	// +optional
 	ObservedGeneration int64 `json:"observedGeneration,omitempty"`
 }
 
 // +kubebuilder:object:root=true
 // +kubebuilder:subresource:status
+// +kubebuilder:resource:shortName=skp
 // +kubebuilder:printcolumn:name="Version",type=string,JSONPath=`.spec.version`
 // +kubebuilder:printcolumn:name="Auth",type=string,JSONPath=`.spec.authMode`
+// +kubebuilder:printcolumn:name="Profile",type=string,JSONPath=`.spec.profile`
 // +kubebuilder:printcolumn:name="Phase",type=string,JSONPath=`.status.phase`
 // +kubebuilder:printcolumn:name="Ready",type=string,JSONPath=`.status.componentsReady`
 // +kubebuilder:printcolumn:name="Age",type=date,JSONPath=`.metadata.creationTimestamp`

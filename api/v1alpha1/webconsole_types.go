@@ -16,13 +16,6 @@ limitations under the License.
 
 package v1alpha1
 
-import (
-	metav1 "k8s.io/apimachinery/pkg/apis/meta/v1"
-)
-
-// EDIT THIS FILE!  THIS IS SCAFFOLDING FOR YOU TO OWN!
-// NOTE: json tags are required.  Any new fields you add must have json tags for the fields to be serialized.
-
 // WebConsoleSpec defines the desired state of WebConsole.
 type WebConsoleSpec struct {
 	ComponentSpec `json:",inline"`
@@ -30,34 +23,4 @@ type WebConsoleSpec struct {
 	// OIDCSecret holds the console's OIDC client secret.
 	// +optional
 	OIDCSecret *SecretKeyRef `json:"oidcSecret,omitempty"`
-}
-
-// WebConsoleStatus defines the observed state of WebConsole.
-type WebConsoleStatus struct {
-	ComponentStatus `json:",inline"`
-}
-
-// +kubebuilder:object:root=true
-// +kubebuilder:subresource:status
-
-// WebConsole is the Schema for the webconsoles API.
-type WebConsole struct {
-	metav1.TypeMeta   `json:",inline"`
-	metav1.ObjectMeta `json:"metadata,omitempty"`
-
-	Spec   WebConsoleSpec   `json:"spec,omitempty"`
-	Status WebConsoleStatus `json:"status,omitempty"`
-}
-
-// +kubebuilder:object:root=true
-
-// WebConsoleList contains a list of WebConsole.
-type WebConsoleList struct {
-	metav1.TypeMeta `json:",inline"`
-	metav1.ListMeta `json:"metadata,omitempty"`
-	Items           []WebConsole `json:"items"`
-}
-
-func init() {
-	SchemeBuilder.Register(&WebConsole{}, &WebConsoleList{})
 }

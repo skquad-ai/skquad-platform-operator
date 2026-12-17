@@ -1,9 +1,0 @@
-apiVersion: platform.skquad.ai/v1alpha1
-kind: ToolGateway
-metadata:
-  labels:
-    app.kubernetes.io/name: skquad-platform-operator
-    app.kubernetes.io/managed-by: kustomize
-  name: toolgateway-sample
-spec:
-  # TODO(user): Add fields here

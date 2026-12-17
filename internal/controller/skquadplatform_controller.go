@@ -18,8 +18,14 @@ package controller
 
 import (
 	"context"
+	"fmt"
+	"time"
 
+	appsv1 "k8s.io/api/apps/v1"
+	corev1 "k8s.io/api/core/v1"
+	metav1 "k8s.io/apimachinery/pkg/apis/meta/v1"
 	"k8s.io/apimachinery/pkg/runtime"
+	"k8s.io/apimachinery/pkg/util/intstr"
 	ctrl "sigs.k8s.io/controller-runtime"
 	"sigs.k8s.io/controller-runtime/pkg/client"
 	logf "sigs.k8s.io/controller-runtime/pkg/log"
@@ -27,7 +33,12 @@ import (
 	platformv1alpha1 "github.com/skquad-ai/skquad-platform-operator/api/v1alpha1"
 )
 
-// SkquadPlatformReconciler reconciles a SkquadPlatform object
+// requeueWhilePending is how long to wait before looking again at a
+// component that is still coming up. Reconciliation is level-triggered:
+// nothing blocks in-line waiting for readiness.
+const requeueWhilePending = 10 * time.Second
+
+// SkquadPlatformReconciler reconciles a SkquadPlatform object.
 type SkquadPlatformReconciler struct {
 	client.Client
 	Scheme *runtime.Scheme
@@ -36,28 +47,146 @@ type SkquadPlatformReconciler struct {
 // +kubebuilder:rbac:groups=platform.skquad.ai,resources=skquadplatforms,verbs=get;list;watch;create;update;patch;delete
 // +kubebuilder:rbac:groups=platform.skquad.ai,resources=skquadplatforms/status,verbs=get;update;patch
 // +kubebuilder:rbac:groups=platform.skquad.ai,resources=skquadplatforms/finalizers,verbs=update
+// +kubebuilder:rbac:groups=apps,resources=deployments;statefulsets,verbs=get;list;watch;create;update;patch;delete
+// +kubebuilder:rbac:groups="",resources=services;secrets;serviceaccounts,verbs=get;list;watch;create;update;patch;delete
 
-// Reconcile is part of the main kubernetes reconciliation loop which aims to
-// move the current state of the cluster closer to the desired state.
-// TODO(user): Modify the Reconcile function to compare the state specified by
-// the SkquadPlatform object against the actual cluster state, and then
-// perform operations to make the cluster state reflect the state specified by
-// the user.
-//
-// For more details, check Reconcile and its Result here:
-// - https://pkg.go.dev/sigs.k8s.io/controller-runtime@v0.21.0/pkg/reconcile
+// Reconcile drives the platform towards its spec one phase at a time. It is
+// level-triggered: every pass applies everything the dependency order
+// allows, records what is ready, and requeues until the whole platform
+// converges. It never blocks waiting for a component.
 func (r *SkquadPlatformReconciler) Reconcile(ctx context.Context, req ctrl.Request) (ctrl.Result, error) {
-	_ = logf.FromContext(ctx)
+	log := logf.FromContext(ctx)
 
-	// TODO(user): your logic here
+	var platform platformv1alpha1.SkquadPlatform
+	if err := r.Get(ctx, req.NamespacedName, &platform); err != nil {
+		return ctrl.Result{}, client.IgnoreNotFound(err)
+	}
 
-	return ctrl.Result{}, nil
+	status := newStatusBuilder()
+
+	// Phase Database. The api-server and llm-gateway both run migrations
+	// during construction and exit when the database is unreachable, so
+	// everything downstream waits on this. The wait is to keep the logs
+	// readable, not for correctness: they would crash-loop into place.
+	dbReady, err := r.reconcileDatabase(ctx, &platform)
+	if err != nil {
+		return ctrl.Result{}, fmt.Errorf("database phase: %w", err)
+	}
+	status.add(ComponentPostgres, dbReady)
+
+	if !dbReady {
+		log.Info("waiting for database", "phase", platformv1alpha1.PhaseDatabase)
+		return r.finish(ctx, &platform, status, platformv1alpha1.PhaseDatabase)
+	}
+
+	// Phase ControlPlane and everything after it are not implemented yet.
+	// The platform reports the phase it has reached rather than claiming a
+	// readiness it has not earned.
+	return r.finish(ctx, &platform, status, platformv1alpha1.PhaseControl)
+}
+
+// reconcileDatabase brings up the bundled Postgres, or checks that the
+// external one has been given to us, and says whether it is usable.
+func (r *SkquadPlatformReconciler) reconcileDatabase(
+	ctx context.Context, p *platformv1alpha1.SkquadPlatform,
+) (bool, error) {
+	if p.Spec.Database.Mode == platformv1alpha1.DatabaseExternal {
+		return r.externalDatabaseReady(ctx, p)
+	}
+	return r.reconcileBundledPostgres(ctx, p)
+}
+
+// finish writes status and decides whether to come back. A platform that
+// has not converged is requeued; a converged one is left alone until
+// something it owns changes.
+func (r *SkquadPlatformReconciler) finish(
+	ctx context.Context,
+	p *platformv1alpha1.SkquadPlatform,
+	status *statusBuilder,
+	phase string,
+) (ctrl.Result, error) {
+	converged := phase == platformv1alpha1.PhaseReady
+
+	p.Status.Phase = phase
+	p.Status.Components = status.components
+	p.Status.ComponentsReady = status.summary()
+	p.Status.ObservedGeneration = p.Generation
+	meta := metav1.Condition{
+		Type:               platformv1alpha1.ConditionReady,
+		Status:             metav1.ConditionFalse,
+		Reason:             "PhaseIncomplete",
+		Message:            fmt.Sprintf("platform is in phase %s (%s components ready)", phase, status.summary()),
+		ObservedGeneration: p.Generation,
+	}
+	if converged {
+		meta.Status = metav1.ConditionTrue
+		meta.Reason = "AllComponentsReady"
+		meta.Message = "every component reports ready"
+	}
+	setCondition(&p.Status.Conditions, meta)
+
+	if err := r.Status().Update(ctx, p); err != nil {
+		return ctrl.Result{}, err
+	}
+	if converged {
+		return ctrl.Result{}, nil
+	}
+	return ctrl.Result{RequeueAfter: requeueWhilePending}, nil
+}
+
+// statusBuilder collects per-component readiness as the phases run.
+type statusBuilder struct {
+	components []platformv1alpha1.ComponentState
+	ready      int
+}
+
+func newStatusBuilder() *statusBuilder { return &statusBuilder{} }
+
+func (s *statusBuilder) add(name string, ready bool) {
+	if ready {
+		s.ready++
+	}
+	s.components = append(s.components, platformv1alpha1.ComponentState{
+		Name:  name,
+		Ready: ready,
+	})
+}
+
+func (s *statusBuilder) summary() string {
+	return fmt.Sprintf("%d/%d", s.ready, len(s.components))
+}
+
+// setCondition replaces the condition of the same type, keeping
+// LastTransitionTime when the status itself has not changed.
+func setCondition(conditions *[]metav1.Condition, next metav1.Condition) {
+	next.LastTransitionTime = metav1.Now()
+	for i, existing := range *conditions {
+		if existing.Type != next.Type {
+			continue
+		}
+		if existing.Status == next.Status {
+			next.LastTransitionTime = existing.LastTransitionTime
+		}
+		(*conditions)[i] = next
+		return
+	}
+	*conditions = append(*conditions, next)
+}
+
+func ptrTo[T any](v T) *T { return &v }
+
+func intstrFromInt(i int32) intstr.IntOrString {
+	return intstr.FromInt32(i)
 }
 
 // SetupWithManager sets up the controller with the Manager.
 func (r *SkquadPlatformReconciler) SetupWithManager(mgr ctrl.Manager) error {
 	return ctrl.NewControllerManagedBy(mgr).
 		For(&platformv1alpha1.SkquadPlatform{}).
+		Owns(&appsv1.StatefulSet{}).
+		Owns(&appsv1.Deployment{}).
+		Owns(&corev1.Service{}).
+		Owns(&corev1.Secret{}).
 		Named("skquadplatform").
 		Complete(r)
 }

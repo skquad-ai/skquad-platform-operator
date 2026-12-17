@@ -22,21 +22,6 @@ resources:
 # default, aiding admins in cluster management. Those roles are
 # not used by the skquad-platform-operator itself. You can comment the following lines
 # if you do not want those helpers be installed with your Project.
-- webconsole_admin_role.yaml
-- webconsole_editor_role.yaml
-- webconsole_viewer_role.yaml
-- embedder_admin_role.yaml
-- embedder_editor_role.yaml
-- embedder_viewer_role.yaml
-- toolgateway_admin_role.yaml
-- toolgateway_editor_role.yaml
-- toolgateway_viewer_role.yaml
-- llmgateway_admin_role.yaml
-- llmgateway_editor_role.yaml
-- llmgateway_viewer_role.yaml
-- apiserver_admin_role.yaml
-- apiserver_editor_role.yaml
-- apiserver_viewer_role.yaml
 - skquadplatform_admin_role.yaml
 - skquadplatform_editor_role.yaml
 - skquadplatform_viewer_role.yaml

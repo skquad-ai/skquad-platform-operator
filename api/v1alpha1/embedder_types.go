@@ -16,13 +16,6 @@ limitations under the License.
 
 package v1alpha1
 
-import (
-	metav1 "k8s.io/apimachinery/pkg/apis/meta/v1"
-)
-
-// EDIT THIS FILE!  THIS IS SCAFFOLDING FOR YOU TO OWN!
-// NOTE: json tags are required.  Any new fields you add must have json tags for the fields to be serialized.
-
 // EmbedderSpec defines the desired state of Embedder.
 type EmbedderSpec struct {
 	ComponentSpec `json:",inline"`
@@ -31,34 +24,4 @@ type EmbedderSpec struct {
 	// /dev/dri or /dev/kfd. Empty means CPU only.
 	// +optional
 	DevicePaths []string `json:"devicePaths,omitempty"`
-}
-
-// EmbedderStatus defines the observed state of Embedder.
-type EmbedderStatus struct {
-	ComponentStatus `json:",inline"`
-}
-
-// +kubebuilder:object:root=true
-// +kubebuilder:subresource:status
-
-// Embedder is the Schema for the embedders API.
-type Embedder struct {
-	metav1.TypeMeta   `json:",inline"`
-	metav1.ObjectMeta `json:"metadata,omitempty"`
-
-	Spec   EmbedderSpec   `json:"spec,omitempty"`
-	Status EmbedderStatus `json:"status,omitempty"`
-}
-
-// +kubebuilder:object:root=true
-
-// EmbedderList contains a list of Embedder.
-type EmbedderList struct {
-	metav1.TypeMeta `json:",inline"`
-	metav1.ListMeta `json:"metadata,omitempty"`
-	Items           []Embedder `json:"items"`
-}
-
-func init() {
-	SchemeBuilder.Register(&Embedder{}, &EmbedderList{})
 }

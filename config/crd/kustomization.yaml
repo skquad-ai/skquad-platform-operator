@@ -3,11 +3,6 @@
 # It should be run by config/default
 resources:
 - bases/platform.skquad.ai_skquadplatforms.yaml
-- bases/platform.skquad.ai_apiservers.yaml
-- bases/platform.skquad.ai_llmgateways.yaml
-- bases/platform.skquad.ai_toolgateways.yaml
-- bases/platform.skquad.ai_embedders.yaml
-- bases/platform.skquad.ai_webconsoles.yaml
 # +kubebuilder:scaffold:crdkustomizeresource
 
 patches:

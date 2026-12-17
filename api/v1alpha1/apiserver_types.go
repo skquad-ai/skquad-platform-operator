@@ -16,13 +16,6 @@ limitations under the License.
 
 package v1alpha1
 
-import (
-	metav1 "k8s.io/apimachinery/pkg/apis/meta/v1"
-)
-
-// EDIT THIS FILE!  THIS IS SCAFFOLDING FOR YOU TO OWN!
-// NOTE: json tags are required.  Any new fields you add must have json tags for the fields to be serialized.
-
 // ApiServerSpec defines the desired state of ApiServer.
 type ApiServerSpec struct {
 	ComponentSpec `json:",inline"`
@@ -30,34 +23,4 @@ type ApiServerSpec struct {
 	// SessionKeysSecret seals the web session cookie.
 	// +optional
 	SessionKeysSecret *SecretKeyRef `json:"sessionKeysSecret,omitempty"`
-}
-
-// ApiServerStatus defines the observed state of ApiServer.
-type ApiServerStatus struct {
-	ComponentStatus `json:",inline"`
-}
-
-// +kubebuilder:object:root=true
-// +kubebuilder:subresource:status
-
-// ApiServer is the Schema for the apiservers API.
-type ApiServer struct {
-	metav1.TypeMeta   `json:",inline"`
-	metav1.ObjectMeta `json:"metadata,omitempty"`
-
-	Spec   ApiServerSpec   `json:"spec,omitempty"`
-	Status ApiServerStatus `json:"status,omitempty"`
-}
-
-// +kubebuilder:object:root=true
-
-// ApiServerList contains a list of ApiServer.
-type ApiServerList struct {
-	metav1.TypeMeta `json:",inline"`
-	metav1.ListMeta `json:"metadata,omitempty"`
-	Items           []ApiServer `json:"items"`
-}
-
-func init() {
-	SchemeBuilder.Register(&ApiServer{}, &ApiServerList{})
 }

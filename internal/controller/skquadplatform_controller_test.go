@@ -24,6 +24,8 @@ import (
 	appsv1 "k8s.io/api/apps/v1"
 	corev1 "k8s.io/api/core/v1"
 	"k8s.io/apimachinery/pkg/api/errors"
+	"k8s.io/apimachinery/pkg/api/meta"
+	"k8s.io/apimachinery/pkg/api/resource"
 	metav1 "k8s.io/apimachinery/pkg/apis/meta/v1"
 	"k8s.io/apimachinery/pkg/types"
 	"sigs.k8s.io/controller-runtime/pkg/reconcile"
@@ -82,15 +84,16 @@ var _ = Describe("SkquadPlatform Controller", func() {
 			var secret corev1.Secret
 			Expect(k8sClient.Get(ctx, pgKey, &secret)).To(Succeed())
 			Expect(secret.Data).To(HaveKey("url"))
-			Expect(secret.OwnerReferences).To(HaveLen(1))
-			Expect(secret.OwnerReferences[0].Kind).To(Equal("SkquadPlatform"))
 
 			var svc corev1.Service
 			Expect(k8sClient.Get(ctx, pgKey, &svc)).To(Succeed())
 			Expect(svc.Spec.ClusterIP).To(Equal(corev1.ClusterIPNone))
+			Expect(svc.OwnerReferences).To(HaveLen(1))
+			Expect(svc.OwnerReferences[0].Kind).To(Equal("SkquadPlatform"))
 
 			var sts appsv1.StatefulSet
 			Expect(k8sClient.Get(ctx, pgKey, &sts)).To(Succeed())
+			Expect(sts.OwnerReferences).To(HaveLen(1))
 			Expect(sts.Spec.Template.Spec.Containers).To(HaveLen(1))
 			Expect(sts.Spec.VolumeClaimTemplates).To(HaveLen(1))
 		})
@@ -107,6 +110,63 @@ var _ = Describe("SkquadPlatform Controller", func() {
 			Expect(platform.Status.Phase).To(Equal(platformv1alpha1.PhaseDatabase))
 			Expect(platform.Status.ComponentsReady).To(Equal("0/1"))
 			Expect(platform.Status.ObservedGeneration).To(Equal(platform.Generation))
+		})
+
+		It("leaves the credentials secret unowned so it outlives the platform", func() {
+			_, err := reconciler().Reconcile(ctx, reconcile.Request{NamespacedName: key})
+			Expect(err).NotTo(HaveOccurred())
+
+			var secret corev1.Secret
+			Expect(k8sClient.Get(ctx, pgKey, &secret)).To(Succeed())
+			// Owning it would have garbage collection remove it with the
+			// platform while the volume survived, pairing a fresh password
+			// with old data on the next install of the same name.
+			Expect(secret.OwnerReferences).To(BeEmpty())
+		})
+
+		It("refuses to build a database it cannot authenticate against", func() {
+			_, err := reconciler().Reconcile(ctx, reconcile.Request{NamespacedName: key})
+			Expect(err).NotTo(HaveOccurred())
+
+			By("leaving the volume behind but losing the secret")
+			pvc := &corev1.PersistentVolumeClaim{
+				ObjectMeta: metav1.ObjectMeta{
+					Name:      "data-" + resourceName + "-postgres-0",
+					Namespace: "default",
+				},
+				Spec: corev1.PersistentVolumeClaimSpec{
+					AccessModes: []corev1.PersistentVolumeAccessMode{corev1.ReadWriteOnce},
+					Resources: corev1.VolumeResourceRequirements{
+						Requests: corev1.ResourceList{corev1.ResourceStorage: resource.MustParse("1Gi")},
+					},
+				},
+			}
+			Expect(k8sClient.Create(ctx, pvc)).To(Succeed())
+			var secret corev1.Secret
+			Expect(k8sClient.Get(ctx, pgKey, &secret)).To(Succeed())
+			Expect(k8sClient.Delete(ctx, &secret)).To(Succeed())
+
+			// The apiserver's StorageObjectInUseProtection admission adds a
+			// finalizer that no controller clears under envtest, so a plain
+			// Delete would leave the claim Terminating and every later spec
+			// looking at an orphaned volume.
+			defer forceDeletePVC(ctx, pvc)
+
+			result, err := reconciler().Reconcile(ctx, reconcile.Request{NamespacedName: key})
+			Expect(err).NotTo(HaveOccurred())
+			// Waiting cannot fix this, so it must not requeue on a timer.
+			Expect(result.RequeueAfter).To(BeZero())
+
+			By("not generating a password that could never work")
+			err = k8sClient.Get(ctx, pgKey, &secret)
+			Expect(errors.IsNotFound(err)).To(BeTrue())
+
+			var platform platformv1alpha1.SkquadPlatform
+			Expect(k8sClient.Get(ctx, key, &platform)).To(Succeed())
+			degraded := meta.FindStatusCondition(platform.Status.Conditions, platformv1alpha1.ConditionDegraded)
+			Expect(degraded).NotTo(BeNil())
+			Expect(degraded.Status).To(Equal(metav1.ConditionTrue))
+			Expect(degraded.Reason).To(Equal("OrphanedDatabaseVolume"))
 		})
 
 		It("never rewrites the postgres password once it exists", func() {
@@ -179,6 +239,27 @@ var _ = Describe("SkquadPlatform Controller", func() {
 		})
 	})
 })
+
+// forceDeletePVC removes the claim and the finalizer holding it, so that a
+// spec cannot leak an orphaned volume into the next one.
+func forceDeletePVC(ctx context.Context, pvc *corev1.PersistentVolumeClaim) {
+	GinkgoHelper()
+	Expect(k8sClient.Delete(ctx, pvc)).To(Succeed())
+
+	var stored corev1.PersistentVolumeClaim
+	err := k8sClient.Get(ctx, types.NamespacedName{Name: pvc.Name, Namespace: pvc.Namespace}, &stored)
+	if errors.IsNotFound(err) {
+		return
+	}
+	Expect(err).NotTo(HaveOccurred())
+	stored.Finalizers = nil
+	Expect(k8sClient.Update(ctx, &stored)).To(Succeed())
+
+	Eventually(func() bool {
+		err := k8sClient.Get(ctx, types.NamespacedName{Name: pvc.Name, Namespace: pvc.Namespace}, &stored)
+		return errors.IsNotFound(err)
+	}).Should(BeTrue(), "the claim must be gone before the next spec runs")
+}
 
 func reconcileOnce(ctx context.Context, key types.NamespacedName) (reconcile.Result, error) {
 	r := &SkquadPlatformReconciler{Client: k8sClient, Scheme: k8sClient.Scheme()}

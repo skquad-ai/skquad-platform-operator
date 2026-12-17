@@ -20,6 +20,7 @@ import (
 	"context"
 	"crypto/rand"
 	"encoding/base64"
+	"errors"
 	"fmt"
 
 	appsv1 "k8s.io/api/apps/v1"
@@ -61,9 +62,23 @@ func (r *SkquadPlatformReconciler) reconcileBundledPostgres(
 	return r.ensurePostgresStatefulSet(ctx, p)
 }
 
+// ErrOrphanedPostgresVolume is returned when a bundled Postgres volume
+// survives without the Secret holding its password. Postgres stores only a
+// hash, so the password cannot be recovered from the volume: generating a
+// new one would leave a database nothing can authenticate against.
+var ErrOrphanedPostgresVolume = errors.New("postgres volume exists but its credentials secret is gone")
+
 // ensurePostgresSecret creates the credentials once and never rewrites
 // them. Regenerating the password on a later reconcile would lock the
-// control plane out of its own data: the volume keeps the old one.
+// control plane out of its own data: POSTGRES_PASSWORD is read during
+// initdb and ignored on every later start, so the volume keeps the first
+// password it was given.
+//
+// The Secret deliberately carries no ownerReference. Owning it would have
+// it garbage-collected with the platform while the StatefulSet's volume
+// survived, and recreating a platform of the same name would then pair a
+// fresh password with the old data. It outlives the platform instead, and
+// deleting the namespace is what clears both together.
 func (r *SkquadPlatformReconciler) ensurePostgresSecret(
 	ctx context.Context, p *platformv1alpha1.SkquadPlatform,
 ) error {
@@ -75,6 +90,16 @@ func (r *SkquadPlatformReconciler) ensurePostgresSecret(
 	}
 	if !apierrors.IsNotFound(err) {
 		return err
+	}
+
+	// Someone removed the Secret but left the volume. Refuse rather than
+	// build an install that cannot authenticate.
+	orphaned, err := r.postgresVolumeExists(ctx, p)
+	if err != nil {
+		return err
+	}
+	if orphaned {
+		return ErrOrphanedPostgresVolume
 	}
 
 	password, err := randomPassword()
@@ -96,10 +121,30 @@ func (r *SkquadPlatformReconciler) ensurePostgresSecret(
 				postgresUser, password, postgresName(p), p.Namespace, postgresPort, postgresDatabase),
 		},
 	}
-	if err := controllerutil.SetControllerReference(p, secret, r.Scheme); err != nil {
-		return err
-	}
+	// No ownerReference, by design -- see this function's comment.
 	return r.Create(ctx, secret)
+}
+
+// postgresVolumeExists reports whether the StatefulSet's volume is still
+// around. StatefulSet PVCs outlive the StatefulSet that made them, which is
+// what makes the database survive a platform being deleted and recreated.
+func (r *SkquadPlatformReconciler) postgresVolumeExists(
+	ctx context.Context, p *platformv1alpha1.SkquadPlatform,
+) (bool, error) {
+	// One replica, so one claim: data-<statefulset>-0.
+	key := types.NamespacedName{
+		Name:      fmt.Sprintf("data-%s-0", postgresName(p)),
+		Namespace: p.Namespace,
+	}
+	var pvc corev1.PersistentVolumeClaim
+	err := r.Get(ctx, key, &pvc)
+	if apierrors.IsNotFound(err) {
+		return false, nil
+	}
+	if err != nil {
+		return false, err
+	}
+	return true, nil
 }
 
 func (r *SkquadPlatformReconciler) ensurePostgresService(

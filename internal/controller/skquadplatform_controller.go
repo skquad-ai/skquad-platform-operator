@@ -18,6 +18,7 @@ package controller
 
 import (
 	"context"
+	"errors"
 	"fmt"
 	"time"
 
@@ -49,6 +50,7 @@ type SkquadPlatformReconciler struct {
 // +kubebuilder:rbac:groups=platform.skquad.ai,resources=skquadplatforms/finalizers,verbs=update
 // +kubebuilder:rbac:groups=apps,resources=deployments;statefulsets,verbs=get;list;watch;create;update;patch;delete
 // +kubebuilder:rbac:groups="",resources=services;secrets;serviceaccounts,verbs=get;list;watch;create;update;patch;delete
+// +kubebuilder:rbac:groups="",resources=persistentvolumeclaims,verbs=get;list;watch
 
 // Reconcile drives the platform towards its spec one phase at a time. It is
 // level-triggered: every pass applies everything the dependency order
@@ -69,6 +71,18 @@ func (r *SkquadPlatformReconciler) Reconcile(ctx context.Context, req ctrl.Reque
 	// everything downstream waits on this. The wait is to keep the logs
 	// readable, not for correctness: they would crash-loop into place.
 	dbReady, err := r.reconcileDatabase(ctx, &platform)
+	if errors.Is(err, ErrOrphanedPostgresVolume) {
+		// Not retryable by waiting: a human has to decide between the data
+		// and a clean start. Say which, and stop making noise about it.
+		log.Info("refusing to reconcile", "reason", "orphaned postgres volume")
+		status.add(ComponentPostgres, false)
+		return r.degraded(ctx, &platform, status,
+			"OrphanedDatabaseVolume",
+			fmt.Sprintf("the volume data-%s-0 exists but Secret %s, which held its password, does not. "+
+				"Postgres stores only a hash, so the password cannot be recovered. "+
+				"Restore that Secret to keep the data, or delete the volume to start a new database.",
+				postgresName(&platform), postgresSecretName(&platform)))
+	}
 	if err != nil {
 		return ctrl.Result{}, fmt.Errorf("database phase: %w", err)
 	}
@@ -124,6 +138,15 @@ func (r *SkquadPlatformReconciler) finish(
 		meta.Message = "every component reports ready"
 	}
 	setCondition(&p.Status.Conditions, meta)
+	// Reaching here means the platform is reconciling normally, so any
+	// earlier Degraded state no longer holds.
+	setCondition(&p.Status.Conditions, metav1.Condition{
+		Type:               platformv1alpha1.ConditionDegraded,
+		Status:             metav1.ConditionFalse,
+		Reason:             "Reconciling",
+		Message:            "no blocking condition",
+		ObservedGeneration: p.Generation,
+	})
 
 	if err := r.Status().Update(ctx, p); err != nil {
 		return ctrl.Result{}, err
@@ -132,6 +155,36 @@ func (r *SkquadPlatformReconciler) finish(
 		return ctrl.Result{}, nil
 	}
 	return ctrl.Result{RequeueAfter: requeueWhilePending}, nil
+}
+
+// degraded records a state the operator will not reconcile its way out of
+// and stops requeuing. Something has to change in the cluster first, and
+// retrying on a timer would only bury the message in repeated logs.
+func (r *SkquadPlatformReconciler) degraded(
+	ctx context.Context,
+	p *platformv1alpha1.SkquadPlatform,
+	status *statusBuilder,
+	reason, message string,
+) (ctrl.Result, error) {
+	p.Status.Phase = platformv1alpha1.PhaseDatabase
+	p.Status.Components = status.components
+	p.Status.ComponentsReady = status.summary()
+	p.Status.ObservedGeneration = p.Generation
+	setCondition(&p.Status.Conditions, metav1.Condition{
+		Type:               platformv1alpha1.ConditionDegraded,
+		Status:             metav1.ConditionTrue,
+		Reason:             reason,
+		Message:            message,
+		ObservedGeneration: p.Generation,
+	})
+	setCondition(&p.Status.Conditions, metav1.Condition{
+		Type:               platformv1alpha1.ConditionReady,
+		Status:             metav1.ConditionFalse,
+		Reason:             reason,
+		Message:            message,
+		ObservedGeneration: p.Generation,
+	})
+	return ctrl.Result{}, r.Status().Update(ctx, p)
 }
 
 // statusBuilder collects per-component readiness as the phases run.

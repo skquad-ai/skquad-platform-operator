@@ -20,15 +20,18 @@ import (
 	"context"
 	"errors"
 	"fmt"
+	"strings"
 	"time"
 
 	appsv1 "k8s.io/api/apps/v1"
 	corev1 "k8s.io/api/core/v1"
+	rbacv1 "k8s.io/api/rbac/v1"
 	metav1 "k8s.io/apimachinery/pkg/apis/meta/v1"
 	"k8s.io/apimachinery/pkg/runtime"
 	"k8s.io/apimachinery/pkg/util/intstr"
 	ctrl "sigs.k8s.io/controller-runtime"
 	"sigs.k8s.io/controller-runtime/pkg/client"
+	"sigs.k8s.io/controller-runtime/pkg/controller/controllerutil"
 	logf "sigs.k8s.io/controller-runtime/pkg/log"
 
 	platformv1alpha1 "github.com/skquad-ai/skquad-platform-operator/api/v1alpha1"
@@ -49,8 +52,19 @@ type SkquadPlatformReconciler struct {
 // +kubebuilder:rbac:groups=platform.skquad.ai,resources=skquadplatforms/status,verbs=get;update;patch
 // +kubebuilder:rbac:groups=platform.skquad.ai,resources=skquadplatforms/finalizers,verbs=update
 // +kubebuilder:rbac:groups=apps,resources=deployments;statefulsets,verbs=get;list;watch;create;update;patch;delete
-// +kubebuilder:rbac:groups="",resources=services;secrets;serviceaccounts,verbs=get;list;watch;create;update;patch;delete
+// +kubebuilder:rbac:groups="",resources=services;secrets;serviceaccounts;configmaps,verbs=get;list;watch;create;update;patch;delete
 // +kubebuilder:rbac:groups="",resources=persistentvolumeclaims,verbs=get;list;watch
+// +kubebuilder:rbac:groups=rbac.authorization.k8s.io,resources=roles;rolebindings;clusterroles;clusterrolebindings,verbs=get;list;watch;create;update;patch;delete
+
+// Kubernetes refuses to let a controller grant rights it does not itself
+// hold, so the operator has to carry every rule it writes into the
+// api-server's Role and ClusterRole. These markers are that, and nothing
+// here is used by the operator's own code.
+// +kubebuilder:rbac:groups="",resources=pods,verbs=list;delete
+// +kubebuilder:rbac:groups="",resources=pods/exec,verbs=get;create
+// +kubebuilder:rbac:groups=apps,resources=deployments,verbs=patch
+// +kubebuilder:rbac:groups=skquad.io,resources=squads;agents,verbs=get;list;watch;create;update;patch;delete
+// +kubebuilder:rbac:groups=authentication.k8s.io,resources=tokenreviews,verbs=create
 
 // Reconcile drives the platform towards its spec one phase at a time. It is
 // level-triggered: every pass applies everything the dependency order
@@ -62,6 +76,16 @@ func (r *SkquadPlatformReconciler) Reconcile(ctx context.Context, req ctrl.Reque
 	var platform platformv1alpha1.SkquadPlatform
 	if err := r.Get(ctx, req.NamespacedName, &platform); err != nil {
 		return ctrl.Result{}, client.IgnoreNotFound(err)
+	}
+
+	if !platform.DeletionTimestamp.IsZero() {
+		return r.finalize(ctx, &platform)
+	}
+	if !controllerutil.ContainsFinalizer(&platform, clusterScopedFinalizer) {
+		controllerutil.AddFinalizer(&platform, clusterScopedFinalizer)
+		if err := r.Update(ctx, &platform); err != nil {
+			return ctrl.Result{}, err
+		}
 	}
 
 	status := newStatusBuilder()
@@ -93,10 +117,71 @@ func (r *SkquadPlatformReconciler) Reconcile(ctx context.Context, req ctrl.Reque
 		return r.finish(ctx, &platform, status, platformv1alpha1.PhaseDatabase)
 	}
 
-	// Phase ControlPlane and everything after it are not implemented yet.
-	// The platform reports the phase it has reached rather than claiming a
+	// Phase ControlPlane. The gateway and the api-server both depend only
+	// on the database, so they are applied together rather than in series:
+	// neither reads the other during startup, and serialising them would
+	// double the time to a usable platform for no gain.
+	gatewayReady, err := r.reconcileLlmGateway(ctx, &platform)
+	if errors.Is(err, ErrOrphanedGatewayCredentials) {
+		log.Info("refusing to reconcile", "reason", "orphaned gateway credentials")
+		status.add(ComponentLlmGateway, false)
+		return r.degraded(ctx, &platform, status,
+			"OrphanedGatewayCredentials",
+			fmt.Sprintf("the database volume exists but Secret %s, holding the LiteLLM master key, does not. "+
+				"That key encrypts the provider credentials stored in the database, so a new one would leave "+
+				"them unreadable. Restore that Secret, or delete the volume to start a new database.",
+				llmGatewaySecretName(&platform)))
+	}
+	if err != nil {
+		return ctrl.Result{}, fmt.Errorf("llm gateway: %w", err)
+	}
+	status.add(ComponentLlmGateway, gatewayReady)
+
+	apiReady, err := r.reconcileApiServer(ctx, &platform)
+	if err != nil {
+		return ctrl.Result{}, fmt.Errorf("api server: %w", err)
+	}
+	status.add(ComponentApiServer, apiReady)
+
+	if !gatewayReady || !apiReady {
+		log.Info("waiting for control plane", "phase", platformv1alpha1.PhaseControl)
+		return r.finish(ctx, &platform, status, platformv1alpha1.PhaseControl)
+	}
+
+	// Phases ToolPlane, Interface and Extras are not implemented yet. The
+	// platform reports the phase it has reached rather than claiming a
 	// readiness it has not earned.
-	return r.finish(ctx, &platform, status, platformv1alpha1.PhaseControl)
+	return r.finish(ctx, &platform, status, platformv1alpha1.PhaseToolPlane)
+}
+
+// clusterScopedFinalizer guards the objects that garbage collection cannot
+// reach. Everything else this operator creates is namespaced and owned by
+// the platform, so it goes when the platform goes.
+const clusterScopedFinalizer = "platform.skquad.ai/cluster-scoped-rbac"
+
+// finalize removes the cluster-scoped RBAC the api-server needed. A
+// ClusterRoleBinding left naming a deleted ServiceAccount is not merely
+// untidy: it starts granting again the moment a ServiceAccount of that name
+// reappears in that namespace.
+func (r *SkquadPlatformReconciler) finalize(
+	ctx context.Context, p *platformv1alpha1.SkquadPlatform,
+) (ctrl.Result, error) {
+	if !controllerutil.ContainsFinalizer(p, clusterScopedFinalizer) {
+		return ctrl.Result{}, nil
+	}
+
+	name := apiServerTokenReviewName(p)
+	binding := &rbacv1.ClusterRoleBinding{ObjectMeta: metav1.ObjectMeta{Name: name}}
+	if err := client.IgnoreNotFound(r.Delete(ctx, binding)); err != nil {
+		return ctrl.Result{}, err
+	}
+	role := &rbacv1.ClusterRole{ObjectMeta: metav1.ObjectMeta{Name: name}}
+	if err := client.IgnoreNotFound(r.Delete(ctx, role)); err != nil {
+		return ctrl.Result{}, err
+	}
+
+	controllerutil.RemoveFinalizer(p, clusterScopedFinalizer)
+	return ctrl.Result{}, r.Update(ctx, p)
 }
 
 // reconcileDatabase brings up the bundled Postgres, or checks that the
@@ -232,6 +317,66 @@ func intstrFromInt(i int32) intstr.IntOrString {
 	return intstr.FromInt32(i)
 }
 
+func replicasOr(replicas *int32, fallback int32) *int32 {
+	if replicas == nil {
+		return ptrTo(fallback)
+	}
+	return replicas
+}
+
+func orDefault(value, fallback string) string {
+	if value == "" {
+		return fallback
+	}
+	return value
+}
+
+func orDefaultInt32(value, fallback int32) int32 {
+	if value == 0 {
+		return fallback
+	}
+	return value
+}
+
+func joinCIDRs(cidrs []string) string {
+	return strings.Join(cidrs, ",")
+}
+
+// httpProbe hits a path on the container's named http port. Probing by name
+// keeps the probe correct if the port number ever moves.
+func httpProbe(path string) corev1.ProbeHandler {
+	return corev1.ProbeHandler{
+		HTTPGet: &corev1.HTTPGetAction{
+			Path: path,
+			Port: intstr.FromString("http"),
+		},
+	}
+}
+
+// deploymentReady reports whether the Deployment is serving the spec we
+// just applied, not an older one: ObservedGeneration rules out status left
+// over from before the update, and UpdatedReplicas rules out a rollout that
+// has not started.
+func deploymentReady(d *appsv1.Deployment) bool {
+	if d.Status.ObservedGeneration < d.Generation {
+		return false
+	}
+	want := int32(1)
+	if d.Spec.Replicas != nil {
+		want = *d.Spec.Replicas
+	}
+	return d.Status.UpdatedReplicas >= want && d.Status.ReadyReplicas >= want
+}
+
+// optionalSecretEnv reads a key that may not exist. The pod still starts
+// without it, which is what lets a platform leave a feature switched off
+// without creating the Secret the feature would need.
+func optionalSecretEnv(name, secretName, key string) corev1.EnvVar {
+	env := secretEnv(name, secretName, key)
+	env.ValueFrom.SecretKeyRef.Optional = ptrTo(true)
+	return env
+}
+
 // SetupWithManager sets up the controller with the Manager.
 func (r *SkquadPlatformReconciler) SetupWithManager(mgr ctrl.Manager) error {
 	return ctrl.NewControllerManagedBy(mgr).
@@ -240,6 +385,10 @@ func (r *SkquadPlatformReconciler) SetupWithManager(mgr ctrl.Manager) error {
 		Owns(&appsv1.Deployment{}).
 		Owns(&corev1.Service{}).
 		Owns(&corev1.Secret{}).
+		Owns(&corev1.ConfigMap{}).
+		Owns(&corev1.ServiceAccount{}).
+		Owns(&rbacv1.Role{}).
+		Owns(&rbacv1.RoleBinding{}).
 		Named("skquadplatform").
 		Complete(r)
 }

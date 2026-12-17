@@ -23,6 +23,7 @@ import (
 	. "github.com/onsi/gomega"
 	appsv1 "k8s.io/api/apps/v1"
 	corev1 "k8s.io/api/core/v1"
+	rbacv1 "k8s.io/api/rbac/v1"
 	"k8s.io/apimachinery/pkg/api/errors"
 	"k8s.io/apimachinery/pkg/api/meta"
 	"k8s.io/apimachinery/pkg/api/resource"
@@ -72,9 +73,7 @@ var _ = Describe("SkquadPlatform Controller", func() {
 		})
 
 		AfterEach(func() {
-			resource := &platformv1alpha1.SkquadPlatform{}
-			Expect(k8sClient.Get(ctx, key, resource)).To(Succeed())
-			Expect(k8sClient.Delete(ctx, resource)).To(Succeed())
+			deletePlatform(ctx, key)
 		})
 
 		It("creates the bundled postgres and owns every object it makes", func() {
@@ -194,10 +193,7 @@ var _ = Describe("SkquadPlatform Controller", func() {
 		key := types.NamespacedName{Name: resourceName, Namespace: "default"}
 
 		AfterEach(func() {
-			resource := &platformv1alpha1.SkquadPlatform{}
-			if err := k8sClient.Get(ctx, key, resource); err == nil {
-				Expect(k8sClient.Delete(ctx, resource)).To(Succeed())
-			}
+			deletePlatform(ctx, key)
 			secret := &corev1.Secret{
 				ObjectMeta: metav1.ObjectMeta{Name: "external-db", Namespace: "default"},
 			}
@@ -235,10 +231,213 @@ var _ = Describe("SkquadPlatform Controller", func() {
 			Expect(err).NotTo(HaveOccurred())
 
 			Expect(k8sClient.Get(ctx, key, &stored)).To(Succeed())
-			Expect(stored.Status.ComponentsReady).To(Equal("1/1"))
+			// The database counts as ready, and the control plane phase it
+			// unblocks adds the two components that are not.
+			Expect(stored.Status.ComponentsReady).To(Equal("1/3"))
+			Expect(stored.Status.Phase).To(Equal(platformv1alpha1.PhaseControl))
+		})
+	})
+
+	Context("When the database is ready", func() {
+		const resourceName = "test-control-plane"
+
+		ctx := context.Background()
+		key := types.NamespacedName{Name: resourceName, Namespace: "default"}
+		gwKey := types.NamespacedName{Name: resourceName + "-llm-gateway", Namespace: "default"}
+		apiKey := types.NamespacedName{Name: resourceName + "-api-server", Namespace: "default"}
+
+		BeforeEach(func() {
+			Expect(k8sClient.Create(ctx, validPlatform(resourceName))).To(Succeed())
+			_, err := reconcileOnce(ctx, key)
+			Expect(err).NotTo(HaveOccurred())
+			markPostgresReady(ctx, resourceName)
+			_, err = reconcileOnce(ctx, key)
+			Expect(err).NotTo(HaveOccurred())
+		})
+
+		AfterEach(func() {
+			deletePlatform(ctx, key)
+			_ = k8sClient.Delete(ctx, &corev1.Secret{
+				ObjectMeta: metav1.ObjectMeta{Name: resourceName + "-postgres", Namespace: "default"},
+			})
+			_ = k8sClient.Delete(ctx, &corev1.Secret{
+				ObjectMeta: metav1.ObjectMeta{Name: resourceName + "-llm-gateway", Namespace: "default"},
+			})
+		})
+
+		It("deploys the gateway and the api-server once postgres reports ready", func() {
+			var gateway appsv1.Deployment
+			Expect(k8sClient.Get(ctx, gwKey, &gateway)).To(Succeed())
+			Expect(gateway.OwnerReferences).To(HaveLen(1))
+			// LiteLLM migrates on startup; without the startup probe the
+			// liveness probe would kill it mid-migration.
+			Expect(gateway.Spec.Template.Spec.Containers[0].StartupProbe).NotTo(BeNil())
+			// It never calls the Kubernetes API.
+			Expect(gateway.Spec.Template.Spec.AutomountServiceAccountToken).To(Equal(ptrTo(false)))
+
+			var api appsv1.Deployment
+			Expect(k8sClient.Get(ctx, apiKey, &api)).To(Succeed())
+			Expect(api.Spec.Template.Spec.ServiceAccountName).To(Equal(apiKey.Name))
+
+			var internal corev1.Service
+			Expect(k8sClient.Get(ctx, types.NamespacedName{
+				Name: apiKey.Name + "-internal", Namespace: "default",
+			}, &internal)).To(Succeed())
+
+			var stored platformv1alpha1.SkquadPlatform
+			Expect(k8sClient.Get(ctx, key, &stored)).To(Succeed())
+			Expect(stored.Status.Phase).To(Equal(platformv1alpha1.PhaseControl))
+			Expect(stored.Status.ComponentsReady).To(Equal("1/3"))
+		})
+
+		It("gives the gateway its own schema so the two migrations cannot collide", func() {
+			var secret corev1.Secret
+			Expect(k8sClient.Get(ctx, types.NamespacedName{
+				Name: resourceName + "-postgres", Namespace: "default",
+			}, &secret)).To(Succeed())
+			Expect(string(secret.Data[litellmURLKey])).To(ContainSubstring("schema=litellm"))
+			Expect(string(secret.Data["url"])).NotTo(ContainSubstring("schema="))
+		})
+
+		It("leaves the master key unowned and never rewrites it", func() {
+			var first corev1.Secret
+			Expect(k8sClient.Get(ctx, gwKey, &first)).To(Succeed())
+			// It encrypts the provider credentials in the database. Garbage
+			// collecting it with the platform would leave them unreadable.
+			Expect(first.OwnerReferences).To(BeEmpty())
+
+			_, err := reconcileOnce(ctx, key)
+			Expect(err).NotTo(HaveOccurred())
+
+			var second corev1.Secret
+			Expect(k8sClient.Get(ctx, gwKey, &second)).To(Succeed())
+			Expect(second.Data[llmGatewayMasterKeyID]).To(Equal(first.Data[llmGatewayMasterKeyID]))
+		})
+
+		It("issues a master key on a fresh install even though the volume exists", func() {
+			// A bundled Postgres creates its volume before the gateway
+			// phase first runs, so the volume alone must never be read as
+			// evidence that a master key was issued and lost. Nothing runs
+			// a StatefulSet controller under envtest, so the claim the real
+			// cluster would already have is made here.
+			pvc := &corev1.PersistentVolumeClaim{
+				ObjectMeta: metav1.ObjectMeta{
+					Name:      "data-" + resourceName + "-postgres-0",
+					Namespace: "default",
+				},
+				Spec: corev1.PersistentVolumeClaimSpec{
+					AccessModes: []corev1.PersistentVolumeAccessMode{corev1.ReadWriteOnce},
+					Resources: corev1.VolumeResourceRequirements{
+						Requests: corev1.ResourceList{corev1.ResourceStorage: resource.MustParse("1Gi")},
+					},
+				},
+			}
+			Expect(k8sClient.Create(ctx, pvc)).To(Succeed())
+			defer forceDeletePVC(ctx, pvc)
+
+			var secret corev1.Secret
+			Expect(k8sClient.Get(ctx, gwKey, &secret)).To(Succeed())
+			Expect(k8sClient.Delete(ctx, &secret)).To(Succeed())
+
+			By("clearing the record that a key was ever issued")
+			pgName := types.NamespacedName{Name: resourceName + "-postgres", Namespace: "default"}
+			var pg corev1.Secret
+			Expect(k8sClient.Get(ctx, pgName, &pg)).To(Succeed())
+			delete(pg.Annotations, gatewayKeyIssuedAnnotation)
+			Expect(k8sClient.Update(ctx, &pg)).To(Succeed())
+
+			_, err := reconcileOnce(ctx, key)
+			Expect(err).NotTo(HaveOccurred())
+			Expect(k8sClient.Get(ctx, gwKey, &secret)).To(Succeed())
+
+			var stored platformv1alpha1.SkquadPlatform
+			Expect(k8sClient.Get(ctx, key, &stored)).To(Succeed())
+			Expect(meta.IsStatusConditionTrue(stored.Status.Conditions,
+				platformv1alpha1.ConditionDegraded)).To(BeFalse())
+		})
+
+		It("refuses a new master key once one was issued against this database", func() {
+			var secret corev1.Secret
+			Expect(k8sClient.Get(ctx, gwKey, &secret)).To(Succeed())
+			Expect(k8sClient.Delete(ctx, &secret)).To(Succeed())
+
+			result, err := reconcileOnce(ctx, key)
+			Expect(err).NotTo(HaveOccurred())
+			// Waiting cannot fix this, so it must not requeue on a timer.
+			Expect(result.RequeueAfter).To(BeZero())
+
+			By("not generating a key that could not decrypt the stored credentials")
+			Expect(errors.IsNotFound(k8sClient.Get(ctx, gwKey, &secret))).To(BeTrue())
+
+			var stored platformv1alpha1.SkquadPlatform
+			Expect(k8sClient.Get(ctx, key, &stored)).To(Succeed())
+			degraded := meta.FindStatusCondition(stored.Status.Conditions, platformv1alpha1.ConditionDegraded)
+			Expect(degraded).NotTo(BeNil())
+			Expect(degraded.Reason).To(Equal("OrphanedGatewayCredentials"))
+		})
+
+		It("grants the api-server nothing cluster-wide but TokenReview", func() {
+			var clusterRole rbacv1.ClusterRole
+			Expect(k8sClient.Get(ctx, types.NamespacedName{
+				Name: "default:" + apiKey.Name,
+			}, &clusterRole)).To(Succeed())
+			Expect(clusterRole.Rules).To(HaveLen(1))
+			Expect(clusterRole.Rules[0].Resources).To(Equal([]string{"tokenreviews"}))
+			Expect(clusterRole.Rules[0].Verbs).To(Equal([]string{"create"}))
+		})
+
+		It("removes the cluster-scoped RBAC when the platform goes", func() {
+			clusterName := types.NamespacedName{Name: "default:" + apiKey.Name}
+			var binding rbacv1.ClusterRoleBinding
+			Expect(k8sClient.Get(ctx, clusterName, &binding)).To(Succeed())
+
+			deletePlatform(ctx, key)
+
+			// A binding left naming a deleted ServiceAccount would grant
+			// again the moment that name reappeared in the namespace.
+			err := k8sClient.Get(ctx, clusterName, &binding)
+			Expect(errors.IsNotFound(err)).To(BeTrue())
+			var clusterRole rbacv1.ClusterRole
+			err = k8sClient.Get(ctx, clusterName, &clusterRole)
+			Expect(errors.IsNotFound(err)).To(BeTrue())
 		})
 	})
 })
+
+// markPostgresReady fakes what a kubelet would do. Nothing runs pods under
+// envtest, so the StatefulSet never reports a ready replica on its own and
+// the database gate would never open.
+func markPostgresReady(ctx context.Context, platformName string) {
+	GinkgoHelper()
+	var sts appsv1.StatefulSet
+	Expect(k8sClient.Get(ctx, types.NamespacedName{
+		Name: platformName + "-postgres", Namespace: "default",
+	}, &sts)).To(Succeed())
+	sts.Status.Replicas = 1
+	sts.Status.ReadyReplicas = 1
+	sts.Status.ObservedGeneration = sts.Generation
+	Expect(k8sClient.Status().Update(ctx, &sts)).To(Succeed())
+}
+
+// deletePlatform deletes the platform and runs the reconciler once more so
+// the finalizer clears, leaving nothing for the next spec to trip over.
+func deletePlatform(ctx context.Context, key types.NamespacedName) {
+	GinkgoHelper()
+	var platform platformv1alpha1.SkquadPlatform
+	if err := k8sClient.Get(ctx, key, &platform); errors.IsNotFound(err) {
+		return
+	} else {
+		Expect(err).NotTo(HaveOccurred())
+	}
+	Expect(k8sClient.Delete(ctx, &platform)).To(Succeed())
+
+	_, err := reconcileOnce(ctx, key)
+	Expect(err).NotTo(HaveOccurred())
+
+	Eventually(func() bool {
+		return errors.IsNotFound(k8sClient.Get(ctx, key, &platform))
+	}).Should(BeTrue(), "the finalizer must release the platform")
+}
 
 // forceDeletePVC removes the claim and the finalizer holding it, so that a
 // spec cannot leak an orphaned volume into the next one.

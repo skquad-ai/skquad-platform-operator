@@ -23,8 +23,9 @@ import (
 // Component names as they appear in status.components and in the names of
 // the objects each one owns.
 const (
-	ComponentPostgres  = "postgres"
-	ComponentApiServer = "api-server"
+	ComponentPostgres   = "postgres"
+	ComponentApiServer  = "api-server"
+	ComponentLlmGateway = "llm-gateway"
 )
 
 func postgresName(p *platformv1alpha1.SkquadPlatform) string {
@@ -33,6 +34,41 @@ func postgresName(p *platformv1alpha1.SkquadPlatform) string {
 
 func postgresSecretName(p *platformv1alpha1.SkquadPlatform) string {
 	return p.Name + "-postgres"
+}
+
+func apiServerName(p *platformv1alpha1.SkquadPlatform) string {
+	return p.Name + "-api-server"
+}
+
+// apiServerInternalName is the Service in front of the api-server's second
+// listener, where /internal/v1 is served. Separate from the public Service
+// so a NetworkPolicy can open it to internal callers alone.
+func apiServerInternalName(p *platformv1alpha1.SkquadPlatform) string {
+	return apiServerName(p) + "-internal"
+}
+
+// apiServerTokenReviewName names the one cluster-scoped object the
+// api-server needs. The ':' separator cannot appear in a namespace name, so
+// two installs can never collide on it -- a '-' would let namespace
+// "foo-bar" + name "baz" meet namespace "foo" + name "bar-baz".
+func apiServerTokenReviewName(p *platformv1alpha1.SkquadPlatform) string {
+	return p.Namespace + ":" + apiServerName(p)
+}
+
+// internalAudience is the audience the api-server requires on the projected
+// ServiceAccount tokens its internal callers present. It must not be a
+// kube-apiserver audience: a token minted for that would otherwise work
+// against the Kubernetes API as well.
+func internalAudience(p *platformv1alpha1.SkquadPlatform) string {
+	return apiServerName(p) + "." + p.Namespace + ".svc/internal"
+}
+
+func llmGatewayName(p *platformv1alpha1.SkquadPlatform) string {
+	return p.Name + "-llm-gateway"
+}
+
+func llmGatewaySecretName(p *platformv1alpha1.SkquadPlatform) string {
+	return p.Name + "-llm-gateway"
 }
 
 // labelsFor is the label set every owned object carries. The component

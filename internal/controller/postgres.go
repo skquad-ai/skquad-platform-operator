@@ -125,6 +125,61 @@ func (r *SkquadPlatformReconciler) ensurePostgresSecret(
 	return r.Create(ctx, secret)
 }
 
+// litellmURLKey is a second connection URL in the same Secret, pointing at
+// the same database but a schema of its own. The gateway runs Prisma
+// migrations on startup; sharing a schema with the api-server's migrations
+// would have the two fight over the same tables.
+const litellmURLKey = "litellm-url"
+
+// ensureLitellmURL adds the gateway's connection URL to the Postgres Secret
+// if it is not there yet. It is derived from credentials already in the
+// Secret, so this adds no secret the Secret did not already hold, and it
+// never touches a key that exists: the password in particular is written
+// once at initdb and can never be changed from here.
+//
+// Platforms created before the gateway phase existed have a Secret without
+// this key, which is why it is backfilled rather than only written at
+// create time.
+func (r *SkquadPlatformReconciler) ensureLitellmURL(
+	ctx context.Context, p *platformv1alpha1.SkquadPlatform,
+) error {
+	key := types.NamespacedName{Name: postgresSecretName(p), Namespace: p.Namespace}
+	var secret corev1.Secret
+	if err := r.Get(ctx, key, &secret); err != nil {
+		return err
+	}
+	if _, ok := secret.Data[litellmURLKey]; ok {
+		return nil
+	}
+	password, ok := secret.Data["password"]
+	if !ok {
+		return fmt.Errorf("secret %s has no password key", key.Name)
+	}
+	patched := secret.DeepCopy()
+	if patched.StringData == nil {
+		patched.StringData = map[string]string{}
+	}
+	patched.StringData[litellmURLKey] = litellmURL(p, string(password))
+	return r.Patch(ctx, patched, client.MergeFrom(&secret))
+}
+
+func litellmURL(p *platformv1alpha1.SkquadPlatform, password string) string {
+	return fmt.Sprintf("postgres://%s:%s@%s.%s.svc.cluster.local:%d/%s?sslmode=disable&schema=litellm",
+		postgresUser, password, postgresName(p), p.Namespace, postgresPort, postgresDatabase)
+}
+
+// llmGatewayDatabaseRef is where the gateway reads its connection URL.
+// With an external database there is only the one URL the user gave us: we
+// do not rewrite someone else's Secret to add a schema, so the gateway and
+// the api-server share it, and whoever set it is responsible for the schema
+// it selects.
+func llmGatewayDatabaseRef(p *platformv1alpha1.SkquadPlatform) (name, key string) {
+	if p.Spec.Database.Mode == platformv1alpha1.DatabaseExternal {
+		return databaseSecretRef(p)
+	}
+	return postgresSecretName(p), litellmURLKey
+}
+
 // postgresVolumeExists reports whether the StatefulSet's volume is still
 // around. StatefulSet PVCs outlive the StatefulSet that made them, which is
 // what makes the database survive a platform being deleted and recreated.

@@ -8,8 +8,8 @@ layout:
 plugins:
   manifests.sdk.operatorframework.io/v2: {}
   scorecard.sdk.operatorframework.io/v2: {}
-projectName: skquad-operator
-repo: github.com/skquad-ai/skquad-operator
+projectName: skquad-platform-operator
+repo: github.com/skquad-ai/skquad-platform-operator
 resources:
 - api:
     crdVersion: v1
@@ -18,7 +18,7 @@ resources:
   domain: skquad.ai
   group: platform
   kind: SkquadPlatform
-  path: github.com/skquad-ai/skquad-operator/api/v1alpha1
+  path: github.com/skquad-ai/skquad-platform-operator/api/v1alpha1
   version: v1alpha1
 - api:
     crdVersion: v1
@@ -27,7 +27,7 @@ resources:
   domain: skquad.ai
   group: platform
   kind: ApiServer
-  path: github.com/skquad-ai/skquad-operator/api/v1alpha1
+  path: github.com/skquad-ai/skquad-platform-operator/api/v1alpha1
   version: v1alpha1
 - api:
     crdVersion: v1
@@ -36,7 +36,7 @@ resources:
   domain: skquad.ai
   group: platform
   kind: LlmGateway
-  path: github.com/skquad-ai/skquad-operator/api/v1alpha1
+  path: github.com/skquad-ai/skquad-platform-operator/api/v1alpha1
   version: v1alpha1
 - api:
     crdVersion: v1
@@ -45,7 +45,7 @@ resources:
   domain: skquad.ai
   group: platform
   kind: ToolGateway
-  path: github.com/skquad-ai/skquad-operator/api/v1alpha1
+  path: github.com/skquad-ai/skquad-platform-operator/api/v1alpha1
   version: v1alpha1
 - api:
     crdVersion: v1
@@ -54,7 +54,7 @@ resources:
   domain: skquad.ai
   group: platform
   kind: Embedder
-  path: github.com/skquad-ai/skquad-operator/api/v1alpha1
+  path: github.com/skquad-ai/skquad-platform-operator/api/v1alpha1
   version: v1alpha1
 - api:
     crdVersion: v1
@@ -63,6 +63,6 @@ resources:
   domain: skquad.ai
   group: platform
   kind: WebConsole
-  path: github.com/skquad-ai/skquad-operator/api/v1alpha1
+  path: github.com/skquad-ai/skquad-platform-operator/api/v1alpha1
   version: v1alpha1
 version: "3"

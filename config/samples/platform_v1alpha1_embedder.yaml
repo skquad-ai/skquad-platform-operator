@@ -2,7 +2,7 @@ apiVersion: platform.skquad.ai/v1alpha1
 kind: Embedder
 metadata:
   labels:
-    app.kubernetes.io/name: skquad-operator
+    app.kubernetes.io/name: skquad-platform-operator
     app.kubernetes.io/managed-by: kustomize
   name: embedder-sample
 spec:

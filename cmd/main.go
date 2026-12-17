@@ -37,8 +37,8 @@ import (
 	metricsserver "sigs.k8s.io/controller-runtime/pkg/metrics/server"
 	"sigs.k8s.io/controller-runtime/pkg/webhook"
 
-	platformv1alpha1 "github.com/skquad-ai/skquad-operator/api/v1alpha1"
-	"github.com/skquad-ai/skquad-operator/internal/controller"
+	platformv1alpha1 "github.com/skquad-ai/skquad-platform-operator/api/v1alpha1"
+	"github.com/skquad-ai/skquad-platform-operator/internal/controller"
 	// +kubebuilder:scaffold:imports
 )
 

@@ -28,9 +28,11 @@ import (
 	networkingv1 "k8s.io/api/networking/v1"
 	policyv1 "k8s.io/api/policy/v1"
 	rbacv1 "k8s.io/api/rbac/v1"
+	apierrors "k8s.io/apimachinery/pkg/api/errors"
 	"k8s.io/apimachinery/pkg/api/resource"
 	metav1 "k8s.io/apimachinery/pkg/apis/meta/v1"
 	"k8s.io/apimachinery/pkg/runtime"
+	"k8s.io/apimachinery/pkg/types"
 	"k8s.io/apimachinery/pkg/util/intstr"
 	ctrl "sigs.k8s.io/controller-runtime"
 	"sigs.k8s.io/controller-runtime/pkg/client"
@@ -75,7 +77,25 @@ type SkquadPlatformReconciler struct {
 // level-triggered: every pass applies everything the dependency order
 // allows, records what is ready, and requeues until the whole platform
 // converges. It never blocks waiting for a component.
+// Reconcile drives the platform towards its spec, one phase at a time.
+//
+// It wraps reconcilePhases only to absorb write conflicts. Every phase
+// reads an object and writes it back, and during an install those objects
+// are changing under us constantly -- pods arriving, status moving -- so a
+// conflict is the normal cost of that pattern, not a fault. Reconciliation
+// is level-triggered: the next pass reads fresh and reaches the same
+// conclusion. Surfacing them would log a healthy install at ERROR and
+// train whoever reads these logs to ignore the level that matters.
 func (r *SkquadPlatformReconciler) Reconcile(ctx context.Context, req ctrl.Request) (ctrl.Result, error) {
+	res, err := r.reconcilePhases(ctx, req)
+	if apierrors.IsConflict(err) {
+		logf.FromContext(ctx).V(1).Info("retrying after write conflict", "error", err.Error())
+		return ctrl.Result{RequeueAfter: requeueWhilePending}, nil
+	}
+	return res, err
+}
+
+func (r *SkquadPlatformReconciler) reconcilePhases(ctx context.Context, req ctrl.Request) (ctrl.Result, error) {
 	log := logf.FromContext(ctx)
 
 	var platform platformv1alpha1.SkquadPlatform
@@ -285,6 +305,7 @@ func (r *SkquadPlatformReconciler) finish(
 		ObservedGeneration: p.Generation,
 	})
 
+	// A conflict here is absorbed by Reconcile, which requeues.
 	if err := r.Status().Update(ctx, p); err != nil {
 		return ctrl.Result{}, err
 	}
@@ -409,6 +430,39 @@ func httpProbe(path string) corev1.ProbeHandler {
 // just applied, not an older one: ObservedGeneration rules out status left
 // over from before the update, and UpdatedReplicas rules out a rollout that
 // has not started.
+// deploymentReadyByKey reads a Deployment and says whether it is ready.
+//
+// A reconcile writes the Deployment through the API server and then reads
+// it back from an informer cache, so on a fresh install the read can land
+// before the cache has seen the create. NotFound there means "not ready
+// yet", not a failure: the object was just written, and the next reconcile
+// sees it. Returning an error instead would log a normal install at ERROR.
+// A Deployment that really has gone is also not ready, and the next pass
+// recreates it, so the two cases need no telling apart here.
+func deploymentReadyByKey(ctx context.Context, c client.Client, key types.NamespacedName) (bool, error) {
+	var live appsv1.Deployment
+	if err := c.Get(ctx, key, &live); err != nil {
+		if apierrors.IsNotFound(err) {
+			return false, nil
+		}
+		return false, err
+	}
+	return deploymentReady(&live), nil
+}
+
+// statefulSetReadyByKey is deploymentReadyByKey for the bundled database,
+// and treats an absent StatefulSet the same way and for the same reason.
+func statefulSetReadyByKey(ctx context.Context, c client.Client, key types.NamespacedName) (bool, error) {
+	var live appsv1.StatefulSet
+	if err := c.Get(ctx, key, &live); err != nil {
+		if apierrors.IsNotFound(err) {
+			return false, nil
+		}
+		return false, err
+	}
+	return live.Status.ReadyReplicas >= 1, nil
+}
+
 func deploymentReady(d *appsv1.Deployment) bool {
 	if d.Status.ObservedGeneration < d.Generation {
 		return false

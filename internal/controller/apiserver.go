@@ -353,11 +353,7 @@ func (r *SkquadPlatformReconciler) ensureApiServerDeployment(
 		return false, err
 	}
 
-	var live appsv1.Deployment
-	if err := r.Get(ctx, client.ObjectKeyFromObject(dep), &live); err != nil {
-		return false, err
-	}
-	return deploymentReady(&live), nil
+	return deploymentReadyByKey(ctx, r.Client, client.ObjectKeyFromObject(dep))
 }
 
 func (r *SkquadPlatformReconciler) apiServerEnv(p *platformv1alpha1.SkquadPlatform) []corev1.EnvVar {

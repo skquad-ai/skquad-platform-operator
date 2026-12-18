@@ -307,11 +307,7 @@ func (r *SkquadPlatformReconciler) ensurePostgresStatefulSet(
 		return false, err
 	}
 
-	var live appsv1.StatefulSet
-	if err := r.Get(ctx, client.ObjectKeyFromObject(sts), &live); err != nil {
-		return false, err
-	}
-	return live.Status.ReadyReplicas >= 1, nil
+	return statefulSetReadyByKey(ctx, r.Client, client.ObjectKeyFromObject(sts))
 }
 
 // databaseSecretRef resolves which Secret and key hold the connection URL,

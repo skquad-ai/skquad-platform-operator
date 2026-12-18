@@ -20,6 +20,22 @@ package v1alpha1
 type WebConsoleSpec struct {
 	ComponentSpec `json:",inline"`
 
+	// Enabled overrides the profile. nil follows it.
+	// +optional
+	Enabled *bool `json:"enabled,omitempty"`
+
+	// PublicBaseURL is the origin a browser reaches the console on. The
+	// console runs server-side rendering behind a proxy, so without it
+	// Next.js builds redirects from its own bind address and sends people
+	// to localhost.
+	// +optional
+	PublicBaseURL string `json:"publicBaseURL,omitempty"`
+
+	// APIBaseURL is the api-server origin a browser uses. It is not the
+	// in-cluster Service URL: this one is fetched from the user's machine.
+	// +optional
+	APIBaseURL string `json:"apiBaseURL,omitempty"`
+
 	// OIDCSecret holds the console's OIDC client secret.
 	// +optional
 	OIDCSecret *SecretKeyRef `json:"oidcSecret,omitempty"`

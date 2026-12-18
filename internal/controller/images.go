@@ -29,6 +29,8 @@ const (
 	repoLlmGateway   = "skquad-llm-gateway"
 	repoToolGateway  = "skquad-tool-gateway"
 	repoAgentRuntime = "skquad-agent-runtime"
+	repoWeb          = "skquad-web"
+	repoEmbedder     = "skquad-embedder"
 )
 
 const defaultRegistry = "ghcr.io/rossbrigoli"

@@ -386,10 +386,17 @@ func (r *SkquadPlatformReconciler) apiServerEnv(p *platformv1alpha1.SkquadPlatfo
 		secretEnv("SKQUAD_LITELLM_MASTER_KEY", masterKeyName, masterKeyKey),
 		secretEnv("SKQUAD_GATEWAY_CALLBACK_TOKEN", masterKeyName, masterKeyKey),
 		secretEnv("SKQUAD_DATABASE_URL", dbName, dbKey),
-		// The embedder is not deployed until a later phase. Pointing the
-		// control plane at a Service that does not exist would have every
-		// memory write fail slowly instead of being plainly switched off.
-		{Name: "SKQUAD_MEMORY_EMBEDDINGS_ENABLED", Value: "false"},
+		// Switched off unless the embedder is actually running. Pointing
+		// the control plane at a Service that does not exist would have
+		// every memory write fail slowly instead of being plainly off.
+		{Name: "SKQUAD_MEMORY_EMBEDDINGS_ENABLED", Value: strconv.FormatBool(embedderEnabled(p))},
+	}
+
+	if embedderEnabled(p) {
+		env = append(env, corev1.EnvVar{
+			Name:  "SKQUAD_MEMORY_EMBEDDER_URL",
+			Value: fmt.Sprintf("http://%s.%s.svc.cluster.local:%d/v1", embedderName(p), p.Namespace, embedderPort),
+		})
 	}
 
 	// Each mode renders only its own settings. Leaving the other mode's

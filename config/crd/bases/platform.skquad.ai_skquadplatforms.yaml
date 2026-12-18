@@ -513,6 +513,12 @@ spec:
                         items:
                           type: string
                         type: array
+                      enabled:
+                        description: |-
+                          Enabled overrides the profile. nil follows it. Upstream publishes no
+                          arm64 embedder image, so an arm64 cluster turns it off here rather
+                          than dropping to the minimal profile.
+                        type: boolean
                       imageDigest:
                         description: |-
                           ImageDigest pins this component to an immutable image. Tags are not
@@ -1304,6 +1310,14 @@ spec:
                   webConsole:
                     description: WebConsoleSpec defines the desired state of WebConsole.
                     properties:
+                      apiBaseURL:
+                        description: |-
+                          APIBaseURL is the api-server origin a browser uses. It is not the
+                          in-cluster Service URL: this one is fetched from the user's machine.
+                        type: string
+                      enabled:
+                        description: Enabled overrides the profile. nil follows it.
+                        type: boolean
                       imageDigest:
                         description: |-
                           ImageDigest pins this component to an immutable image. Tags are not
@@ -1327,6 +1341,13 @@ spec:
                         required:
                         - name
                         type: object
+                      publicBaseURL:
+                        description: |-
+                          PublicBaseURL is the origin a browser reaches the console on. The
+                          console runs server-side rendering behind a proxy, so without it
+                          Next.js builds redirects from its own bind address and sends people
+                          to localhost.
+                        type: string
                       replicas:
                         format: int32
                         minimum: 0

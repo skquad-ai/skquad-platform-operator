@@ -284,6 +284,11 @@ func (in *DevAuthSpec) DeepCopy() *DevAuthSpec {
 func (in *EmbedderSpec) DeepCopyInto(out *EmbedderSpec) {
 	*out = *in
 	in.ComponentSpec.DeepCopyInto(&out.ComponentSpec)
+	if in.Enabled != nil {
+		in, out := &in.Enabled, &out.Enabled
+		*out = new(bool)
+		**out = **in
+	}
 	if in.DevicePaths != nil {
 		in, out := &in.DevicePaths, &out.DevicePaths
 		*out = make([]string, len(*in))
@@ -606,6 +611,11 @@ func (in *ToolGatewaySpec) DeepCopy() *ToolGatewaySpec {
 func (in *WebConsoleSpec) DeepCopyInto(out *WebConsoleSpec) {
 	*out = *in
 	in.ComponentSpec.DeepCopyInto(&out.ComponentSpec)
+	if in.Enabled != nil {
+		in, out := &in.Enabled, &out.Enabled
+		*out = new(bool)
+		**out = **in
+	}
 	if in.OIDCSecret != nil {
 		in, out := &in.OIDCSecret, &out.OIDCSecret
 		*out = new(SecretKeyRef)

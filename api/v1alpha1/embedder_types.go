@@ -20,6 +20,12 @@ package v1alpha1
 type EmbedderSpec struct {
 	ComponentSpec `json:",inline"`
 
+	// Enabled overrides the profile. nil follows it. Upstream publishes no
+	// arm64 embedder image, so an arm64 cluster turns it off here rather
+	// than dropping to the minimal profile.
+	// +optional
+	Enabled *bool `json:"enabled,omitempty"`
+
 	// DevicePaths are host devices mounted for GPU inference, such as
 	// /dev/dri or /dev/kfd. Empty means CPU only.
 	// +optional

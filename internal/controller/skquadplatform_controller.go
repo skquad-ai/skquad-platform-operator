@@ -28,6 +28,7 @@ import (
 	networkingv1 "k8s.io/api/networking/v1"
 	policyv1 "k8s.io/api/policy/v1"
 	rbacv1 "k8s.io/api/rbac/v1"
+	"k8s.io/apimachinery/pkg/api/resource"
 	metav1 "k8s.io/apimachinery/pkg/apis/meta/v1"
 	"k8s.io/apimachinery/pkg/runtime"
 	"k8s.io/apimachinery/pkg/util/intstr"
@@ -169,10 +170,21 @@ func (r *SkquadPlatformReconciler) Reconcile(ctx context.Context, req ctrl.Reque
 		return r.finish(ctx, &platform, status, platformv1alpha1.PhaseToolPlane)
 	}
 
-	// Phases Interface and Extras are not implemented yet. The platform
-	// reports the phase it has reached rather than claiming a readiness it
-	// has not earned.
-	return r.finish(ctx, &platform, status, platformv1alpha1.PhaseInterface)
+	// Phase Interface. The console and the embedder are both optional, and
+	// nothing downstream reads from them, so a platform whose profile
+	// leaves them out passes straight through.
+	interfaceReady, err := r.reconcileInterface(ctx, &platform, status)
+	if err != nil {
+		return ctrl.Result{}, fmt.Errorf("interface phase: %w", err)
+	}
+	if !interfaceReady {
+		log.Info("waiting for interface", "phase", platformv1alpha1.PhaseInterface)
+		return r.finish(ctx, &platform, status, platformv1alpha1.PhaseInterface)
+	}
+
+	// Phase Extras is not implemented yet. The platform reports the phase
+	// it has reached rather than claiming a readiness it has not earned.
+	return r.finish(ctx, &platform, status, platformv1alpha1.PhaseExtras)
 }
 
 // clusterScopedFinalizer guards the objects that garbage collection cannot
@@ -387,6 +399,24 @@ func deploymentReady(d *appsv1.Deployment) bool {
 		want = *d.Spec.Replicas
 	}
 	return d.Status.UpdatedReplicas >= want && d.Status.ReadyReplicas >= want
+}
+
+// httpProbeOn hits a path on a named port other than "http".
+func httpProbeOn(path, port string) corev1.ProbeHandler {
+	return corev1.ProbeHandler{
+		HTTPGet: &corev1.HTTPGetAction{Path: path, Port: intstr.FromString(port)},
+	}
+}
+
+func resourceQuantity(s string) resource.Quantity {
+	return resource.MustParse(s)
+}
+
+func keyOr(key, fallback string) string {
+	if key == "" {
+		return fallback
+	}
+	return key
 }
 
 // optionalSecretEnv reads a key that may not exist. The pod still starts

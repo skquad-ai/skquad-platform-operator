@@ -28,7 +28,17 @@ const (
 	ComponentLlmGateway  = "llm-gateway"
 	ComponentToolGateway = "tool-gateway"
 	ComponentFenceCanary = "fence-canary"
+	ComponentWebConsole  = "web-console"
+	ComponentEmbedder    = "embedder"
 )
+
+func webConsoleName(p *platformv1alpha1.SkquadPlatform) string {
+	return p.Name + "-web"
+}
+
+func embedderName(p *platformv1alpha1.SkquadPlatform) string {
+	return p.Name + "-embedder"
+}
 
 func toolGatewayName(p *platformv1alpha1.SkquadPlatform) string {
 	return p.Name + "-tool-gateway"

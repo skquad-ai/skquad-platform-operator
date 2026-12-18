@@ -386,11 +386,24 @@ func (r *SkquadPlatformReconciler) apiServerEnv(p *platformv1alpha1.SkquadPlatfo
 		{Name: "SKQUAD_MEMORY_EMBEDDINGS_ENABLED", Value: "false"},
 	}
 
-	if p.Spec.OIDC != nil {
-		env = append(env,
-			corev1.EnvVar{Name: "SKQUAD_OIDC_ISSUER", Value: p.Spec.OIDC.Issuer},
-			corev1.EnvVar{Name: "SKQUAD_OIDC_AUDIENCE", Value: p.Spec.OIDC.Audience},
-		)
+	// Each mode renders only its own settings. Leaving the other mode's
+	// behind would have an api-server image that reads them regardless of
+	// mode act on a configuration nobody is looking at any more.
+	switch p.Spec.AuthMode {
+	case platformv1alpha1.AuthModeOIDC:
+		if p.Spec.OIDC != nil {
+			env = append(env,
+				corev1.EnvVar{Name: "SKQUAD_OIDC_ISSUER", Value: p.Spec.OIDC.Issuer},
+				corev1.EnvVar{Name: "SKQUAD_OIDC_AUDIENCE", Value: p.Spec.OIDC.Audience},
+			)
+		}
+	case platformv1alpha1.AuthModeDev:
+		// Absent means loopback only, which inside a cluster means
+		// `kubectl port-forward`. Rendering it false would read the same
+		// to the api-server but suggest the choice was considered.
+		if p.Spec.DevAuth != nil && p.Spec.DevAuth.AllowRemote {
+			env = append(env, corev1.EnvVar{Name: "SKQUAD_DEV_AUTH_ALLOW_REMOTE", Value: "true"})
+		}
 	}
 
 	// Both are optional so a platform with break-glass off never blocks on

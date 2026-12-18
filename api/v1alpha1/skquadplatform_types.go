@@ -186,8 +186,37 @@ type BreakGlassSpec struct {
 	CredentialsSecret *SecretKeyRef `json:"credentialsSecret,omitempty"`
 }
 
+// The authentication modes the control plane accepts.
+const (
+	AuthModeOIDC = "oidc"
+	AuthModeDev  = "dev"
+)
+
+// DevAuthSpec turns off authentication. It exists so a local cluster with
+// no identity provider can run the platform at all; it is not a mode to
+// deploy.
+type DevAuthSpec struct {
+	// AcknowledgeInsecure must be set for dev mode to be accepted. There is
+	// no default and no way to get dev mode without writing it: the field
+	// is the whole point, making "every caller is a platform admin" a thing
+	// someone typed rather than a thing they inherited.
+	// +kubebuilder:validation:Enum=true
+	AcknowledgeInsecure bool `json:"acknowledgeInsecure"`
+
+	// AllowRemote serves callers that are not on loopback. Without it, dev
+	// mode answers only `kubectl port-forward`, which keeps the blast
+	// radius at whoever can already reach the API. With it, every pod in
+	// the cluster -- agent pods included -- becomes a platform admin by
+	// sending no credentials at all.
+	// +kubebuilder:default=false
+	// +optional
+	AllowRemote bool `json:"allowRemote,omitempty"`
+}
+
 // SkquadPlatformSpec defines the desired state of SkquadPlatform.
 // +kubebuilder:validation:XValidation:rule="self.authMode != 'oidc' || has(self.oidc)",message="oidc is required when authMode is oidc"
+// +kubebuilder:validation:XValidation:rule="self.authMode != 'dev' || (has(self.devAuth) && self.devAuth.acknowledgeInsecure)",message="authMode dev requires devAuth.acknowledgeInsecure: true, because it makes every caller a platform admin with no login"
+// +kubebuilder:validation:XValidation:rule="self.authMode == 'dev' || !has(self.devAuth)",message="devAuth may only be set when authMode is dev"
 type SkquadPlatformSpec struct {
 	// Version is the upstream skquad release this platform tracks.
 	// +kubebuilder:validation:MinLength=1
@@ -198,19 +227,23 @@ type SkquadPlatformSpec struct {
 	// +optional
 	Registry string `json:"registry,omitempty"`
 
-	// AuthMode for the control plane. The control plane accepts only "dev"
-	// and "oidc"; "dev" makes every caller a platform admin and, with
-	// allowRemote, every pod in the cluster one as well, so it is
-	// deliberately not representable here. That leaves one legal value --
-	// the field stays an enum so a second mode can be added without a
-	// breaking change.
-	// +kubebuilder:validation:Enum=oidc
+	// AuthMode for the control plane. "oidc" validates bearer tokens from
+	// the configured issuer and is the only mode to deploy. "dev" turns
+	// authentication off entirely and is reachable only by also writing
+	// devAuth.acknowledgeInsecure, because OIDC discovery resolves over
+	// the network and a cluster with no issuer cannot start the control
+	// plane at all.
+	// +kubebuilder:validation:Enum=oidc;dev
 	// +kubebuilder:default=oidc
 	AuthMode string `json:"authMode"`
 
 	// OIDC is the identity provider the control plane trusts.
 	// +optional
 	OIDC *OIDCSpec `json:"oidc,omitempty"`
+
+	// DevAuth is only read when AuthMode is dev.
+	// +optional
+	DevAuth *DevAuthSpec `json:"devAuth,omitempty"`
 
 	// BreakGlass is the emergency login path, off unless asked for. It is
 	// orthogonal to AuthMode, not an alternative to it.

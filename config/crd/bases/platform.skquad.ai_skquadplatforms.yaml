@@ -63,14 +63,15 @@ spec:
               authMode:
                 default: oidc
                 description: |-
-                  AuthMode for the control plane. The control plane accepts only "dev"
-                  and "oidc"; "dev" makes every caller a platform admin and, with
-                  allowRemote, every pod in the cluster one as well, so it is
-                  deliberately not representable here. That leaves one legal value --
-                  the field stays an enum so a second mode can be added without a
-                  breaking change.
+                  AuthMode for the control plane. "oidc" validates bearer tokens from
+                  the configured issuer and is the only mode to deploy. "dev" turns
+                  authentication off entirely and is reachable only by also writing
+                  devAuth.acknowledgeInsecure, because OIDC discovery resolves over
+                  the network and a cluster with no issuer cannot start the control
+                  plane at all.
                 enum:
                 - oidc
+                - dev
                 type: string
               breakGlass:
                 description: |-
@@ -1514,6 +1515,30 @@ spec:
                   rule: 'self.mode == ''External'' ? has(self.external) : !has(self.external)'
                 - message: bundled may only be set when mode is Bundled
                   rule: self.mode == 'Bundled' || !has(self.bundled)
+              devAuth:
+                description: DevAuth is only read when AuthMode is dev.
+                properties:
+                  acknowledgeInsecure:
+                    description: |-
+                      AcknowledgeInsecure must be set for dev mode to be accepted. There is
+                      no default and no way to get dev mode without writing it: the field
+                      is the whole point, making "every caller is a platform admin" a thing
+                      someone typed rather than a thing they inherited.
+                    enum:
+                    - true
+                    type: boolean
+                  allowRemote:
+                    default: false
+                    description: |-
+                      AllowRemote serves callers that are not on loopback. Without it, dev
+                      mode answers only `kubectl port-forward`, which keeps the blast
+                      radius at whoever can already reach the API. With it, every pod in
+                      the cluster -- agent pods included -- becomes a platform admin by
+                      sending no credentials at all.
+                    type: boolean
+                required:
+                - acknowledgeInsecure
+                type: object
               oidc:
                 description: OIDC is the identity provider the control plane trusts.
                 properties:
@@ -1568,6 +1593,11 @@ spec:
             x-kubernetes-validations:
             - message: oidc is required when authMode is oidc
               rule: self.authMode != 'oidc' || has(self.oidc)
+            - message: 'authMode dev requires devAuth.acknowledgeInsecure: true, because
+                it makes every caller a platform admin with no login'
+              rule: self.authMode != 'dev' || (has(self.devAuth) && self.devAuth.acknowledgeInsecure)
+            - message: devAuth may only be set when authMode is dev
+              rule: self.authMode == 'dev' || !has(self.devAuth)
           status:
             description: SkquadPlatformStatus defines the observed state of SkquadPlatform.
             properties:

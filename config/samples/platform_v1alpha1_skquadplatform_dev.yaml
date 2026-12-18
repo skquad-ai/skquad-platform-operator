@@ -1,0 +1,26 @@
+# A local cluster with no identity provider. Not a deployment.
+#
+# authMode dev turns authentication off: every caller is a platform admin
+# with no login, which is why acknowledgeInsecure has to be written out.
+# allowRemote extends that past loopback, so every pod in the cluster --
+# agent pods included -- is a platform admin too. Leave it out and the API
+# answers only `kubectl port-forward`.
+apiVersion: platform.skquad.ai/v1alpha1
+kind: SkquadPlatform
+metadata:
+  name: skquad
+  namespace: skquad-dev
+spec:
+  version: arm64
+  # Upstream publishes linux/amd64 only; these are locally built images
+  # imported into the k3d node.
+  registry: localhost
+  authMode: dev
+  devAuth:
+    acknowledgeInsecure: true
+    allowRemote: true
+  profile: standard
+  database:
+    mode: Bundled
+    bundled:
+      storageSize: 2Gi

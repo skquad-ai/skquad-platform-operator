@@ -20,6 +20,13 @@ spec:
     acknowledgeInsecure: true
     allowRemote: true
   profile: standard
+  # The standard profile wants an embedder, but upstream publishes the image
+  # for linux/amd64 only, so on arm64 it sits in ImagePullBackOff and the
+  # platform never reaches Ready. Off here rather than dropping to minimal,
+  # which would also take the web console away.
+  components:
+    embedder:
+      enabled: false
   database:
     mode: Bundled
     bundled:

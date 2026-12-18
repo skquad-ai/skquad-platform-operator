@@ -31,6 +31,7 @@ const (
 	repoAgentRuntime = "skquad-agent-runtime"
 	repoWeb          = "skquad-web"
 	repoEmbedder     = "skquad-embedder"
+	repoOperator     = "skquad-operator"
 )
 
 const defaultRegistry = "ghcr.io/rossbrigoli"

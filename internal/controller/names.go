@@ -30,7 +30,19 @@ const (
 	ComponentFenceCanary = "fence-canary"
 	ComponentWebConsole  = "web-console"
 	ComponentEmbedder    = "embedder"
+	ComponentOperator    = "operator"
 )
+
+func skquadOperatorName(p *platformv1alpha1.SkquadPlatform) string {
+	return p.Name + "-operator"
+}
+
+// skquadOperatorClusterRoleName is namespaced by ':' for the same reason
+// the api-server's is: ':' cannot appear in a namespace name, so two
+// installs can never collide.
+func skquadOperatorClusterRoleName(p *platformv1alpha1.SkquadPlatform) string {
+	return p.Namespace + ":" + skquadOperatorName(p)
+}
 
 func webConsoleName(p *platformv1alpha1.SkquadPlatform) string {
 	return p.Name + "-web"

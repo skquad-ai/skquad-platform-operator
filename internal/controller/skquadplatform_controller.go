@@ -182,9 +182,21 @@ func (r *SkquadPlatformReconciler) Reconcile(ctx context.Context, req ctrl.Reque
 		return r.finish(ctx, &platform, status, platformv1alpha1.PhaseInterface)
 	}
 
-	// Phase Extras is not implemented yet. The platform reports the phase
-	// it has reached rather than claiming a readiness it has not earned.
-	return r.finish(ctx, &platform, status, platformv1alpha1.PhaseExtras)
+	// Phase Extras. The skquad operator goes last because nothing else
+	// waits on it: it turns Squad and Agent CRs into workloads, and those
+	// only exist once somebody uses the platform.
+	operatorReady, err := r.reconcileSkquadOperator(ctx, &platform)
+	if err != nil {
+		return ctrl.Result{}, fmt.Errorf("extras phase: %w", err)
+	}
+	status.add(ComponentOperator, operatorReady)
+
+	if !operatorReady {
+		log.Info("waiting for extras", "phase", platformv1alpha1.PhaseExtras)
+		return r.finish(ctx, &platform, status, platformv1alpha1.PhaseExtras)
+	}
+
+	return r.finish(ctx, &platform, status, platformv1alpha1.PhaseReady)
 }
 
 // clusterScopedFinalizer guards the objects that garbage collection cannot
@@ -203,14 +215,21 @@ func (r *SkquadPlatformReconciler) finalize(
 		return ctrl.Result{}, nil
 	}
 
-	name := apiServerTokenReviewName(p)
-	binding := &rbacv1.ClusterRoleBinding{ObjectMeta: metav1.ObjectMeta{Name: name}}
-	if err := client.IgnoreNotFound(r.Delete(ctx, binding)); err != nil {
-		return ctrl.Result{}, err
-	}
-	role := &rbacv1.ClusterRole{ObjectMeta: metav1.ObjectMeta{Name: name}}
-	if err := client.IgnoreNotFound(r.Delete(ctx, role)); err != nil {
-		return ctrl.Result{}, err
+	// Every cluster-scoped name this platform created, except the shared
+	// agent-workspace role: that one has a fixed name because the skquad
+	// operator binds it by name, so a second platform in this cluster is
+	// using the same object. It carries no subjects, so leaving it grants
+	// nobody anything; the bindings that do grant are namespaced and go
+	// with the namespaces the operator made.
+	for _, name := range []string{apiServerTokenReviewName(p), skquadOperatorClusterRoleName(p)} {
+		binding := &rbacv1.ClusterRoleBinding{ObjectMeta: metav1.ObjectMeta{Name: name}}
+		if err := client.IgnoreNotFound(r.Delete(ctx, binding)); err != nil {
+			return ctrl.Result{}, err
+		}
+		role := &rbacv1.ClusterRole{ObjectMeta: metav1.ObjectMeta{Name: name}}
+		if err := client.IgnoreNotFound(r.Delete(ctx, role)); err != nil {
+			return ctrl.Result{}, err
+		}
 	}
 
 	controllerutil.RemoveFinalizer(p, clusterScopedFinalizer)

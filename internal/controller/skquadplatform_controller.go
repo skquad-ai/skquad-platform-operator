@@ -65,13 +65,20 @@ type SkquadPlatformReconciler struct {
 
 // Kubernetes refuses to let a controller grant rights it does not itself
 // hold, so the operator has to carry every rule it writes into the
-// api-server's Role and ClusterRole. These markers are that, and nothing
-// here is used by the operator's own code.
-// +kubebuilder:rbac:groups="",resources=pods,verbs=list;delete
+// api-server's and the skquad operator's RBAC. These markers are that, and
+// nothing here is used by the operator's own code. RBAC escalation tests
+// hold them to the rules actually granted; do not prune them by eye.
+// +kubebuilder:rbac:groups="",resources=pods,verbs=get;list;watch;delete
 // +kubebuilder:rbac:groups="",resources=pods/exec,verbs=get;create
+// +kubebuilder:rbac:groups="",resources=events,verbs=create;patch
+// +kubebuilder:rbac:groups="",resources=namespaces,verbs=get;list;watch;create;update;patch;delete
+// +kubebuilder:rbac:groups="",resources=nodes,verbs=get;list;watch
+// +kubebuilder:rbac:groups="",resources=persistentvolumeclaims,verbs=create;update;patch;delete
 // +kubebuilder:rbac:groups=apps,resources=deployments,verbs=patch
 // +kubebuilder:rbac:groups=skquad.io,resources=squads;agents,verbs=get;list;watch;create;update;patch;delete
+// +kubebuilder:rbac:groups=skquad.io,resources=squads/status;agents/status,verbs=get;update;patch
 // +kubebuilder:rbac:groups=authentication.k8s.io,resources=tokenreviews,verbs=create
+// +kubebuilder:rbac:groups=rbac.authorization.k8s.io,resources=clusterroles,resourceNames=skquad-api-agent-workspace-exec,verbs=bind
 
 // Reconcile drives the platform towards its spec one phase at a time. It is
 // level-triggered: every pass applies everything the dependency order
@@ -92,7 +99,40 @@ func (r *SkquadPlatformReconciler) Reconcile(ctx context.Context, req ctrl.Reque
 		logf.FromContext(ctx).V(1).Info("retrying after write conflict", "error", err.Error())
 		return ctrl.Result{RequeueAfter: requeueWhilePending}, nil
 	}
+	if err != nil {
+		if reportErr := r.reportPhaseError(ctx, req.NamespacedName, err); reportErr != nil {
+			logf.FromContext(ctx).V(1).Info("could not record the phase failure",
+				"error", reportErr.Error())
+		}
+	}
 	return res, err
+}
+
+// reportPhaseError records a failed phase on the resource itself.
+//
+// A phase that fails returns before the status is written, so without this
+// the status keeps reporting the last pass that got that far -- an install
+// stuck on an RBAC refusal in Extras went on claiming to be in Interface,
+// and anyone watching saw a platform still making progress. The phase is
+// left alone: it is still the furthest point reached. Only the Ready
+// condition changes, to carry the reason.
+func (r *SkquadPlatformReconciler) reportPhaseError(
+	ctx context.Context, key types.NamespacedName, cause error,
+) error {
+	var p platformv1alpha1.SkquadPlatform
+	if err := r.Get(ctx, key, &p); err != nil {
+		return client.IgnoreNotFound(err)
+	}
+	setCondition(&p.Status.Conditions, metav1.Condition{
+		Type:               platformv1alpha1.ConditionReady,
+		Status:             metav1.ConditionFalse,
+		Reason:             "PhaseFailed",
+		Message:            cause.Error(),
+		ObservedGeneration: p.Generation,
+	})
+	// Best effort: the phase error is what matters, and a conflict here
+	// just means another pass is already writing.
+	return client.IgnoreNotFound(r.Status().Update(ctx, &p))
 }
 
 func (r *SkquadPlatformReconciler) reconcilePhases(ctx context.Context, req ctrl.Request) (ctrl.Result, error) {

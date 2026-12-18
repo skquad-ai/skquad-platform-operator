@@ -8,6 +8,8 @@ rules:
   - ""
   resources:
   - configmaps
+  - namespaces
+  - persistentvolumeclaims
   - secrets
   - serviceaccounts
   - services
@@ -22,7 +24,14 @@ rules:
 - apiGroups:
   - ""
   resources:
-  - persistentvolumeclaims
+  - events
+  verbs:
+  - create
+  - patch
+- apiGroups:
+  - ""
+  resources:
+  - nodes
   verbs:
   - get
   - list
@@ -33,7 +42,9 @@ rules:
   - pods
   verbs:
   - delete
+  - get
   - list
+  - watch
 - apiGroups:
   - ""
   resources:
@@ -126,6 +137,14 @@ rules:
   - update
   - watch
 - apiGroups:
+  - rbac.authorization.k8s.io
+  resourceNames:
+  - skquad-api-agent-workspace-exec
+  resources:
+  - clusterroles
+  verbs:
+  - bind
+- apiGroups:
   - skquad.io
   resources:
   - agents
@@ -138,3 +157,12 @@ rules:
   - patch
   - update
   - watch
+- apiGroups:
+  - skquad.io
+  resources:
+  - agents/status
+  - squads/status
+  verbs:
+  - get
+  - patch
+  - update

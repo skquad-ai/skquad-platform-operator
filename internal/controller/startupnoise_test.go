@@ -79,6 +79,31 @@ var _ = Describe("Startup readiness reads", func() {
 		Expect(apierrors.IsConflict(fmt.Errorf("database phase: %w", err))).To(BeTrue())
 	})
 
+	// A phase that fails returns before the status is written, so the
+	// status keeps saying whatever the last good pass said. That is how an
+	// install blocked by an RBAC refusal in Extras went on reporting
+	// "Interface": kubectl, and anything reading it, described a platform
+	// that was still making progress. The error has to reach the status.
+	It("puts a phase failure on the resource, not only in the log", func() {
+		p := validPlatform("phase-failure")
+		Expect(k8sClient.Create(ctx, p)).To(Succeed())
+		DeferCleanup(func() { deletePlatform(ctx, client.ObjectKeyFromObject(p)) })
+
+		r := &SkquadPlatformReconciler{Client: k8sClient, Scheme: k8sClient.Scheme()}
+		boom := fmt.Errorf("extras phase: clusterroles.rbac.authorization.k8s.io is forbidden")
+		Expect(r.reportPhaseError(ctx, client.ObjectKeyFromObject(p), boom)).To(Succeed())
+
+		var got platformv1alpha1.SkquadPlatform
+		Expect(k8sClient.Get(ctx, client.ObjectKeyFromObject(p), &got)).To(Succeed())
+
+		cond := findCondition(got.Status.Conditions, platformv1alpha1.ConditionReady)
+		Expect(cond).NotTo(BeNil())
+		Expect(cond.Status).To(Equal(metav1.ConditionFalse))
+		Expect(cond.Reason).To(Equal("PhaseFailed"))
+		Expect(cond.Message).To(ContainSubstring("is forbidden"),
+			"whoever reads this needs the reason, not just that something failed")
+	})
+
 	It("still surfaces readiness once the Deployment exists", func() {
 		dep := &appsv1.Deployment{
 			ObjectMeta: metav1.ObjectMeta{Name: "present", Namespace: "default"},

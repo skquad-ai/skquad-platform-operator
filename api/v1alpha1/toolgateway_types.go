@@ -26,7 +26,42 @@ type ToolGatewaySpec struct {
 	InternalTokenSecret *SecretKeyRef `json:"internalTokenSecret,omitempty"`
 
 	// ClusterCIDRs are carved out of the gateway's public egress allowance.
-	// Left empty on kind or minikube, the gateway never reaches Ready.
+	// NetworkPolicy can only allow, so "reach the internet but nothing
+	// inside the cluster" has to be written as 0.0.0.0/0 minus these.
+	//
+	// The defaults are k3s's. On a cluster that uses different ranges they
+	// are wrong, and the gateway will not reach Ready: the fence canary
+	// proves the carve-out by trying to reach a pod IP, so a wrong range
+	// shows up as a gateway that never becomes Ready rather than as a
+	// gateway with no fence.
+	// +kubebuilder:default={"10.42.0.0/16","10.43.0.0/16"}
 	// +optional
 	ClusterCIDRs []string `json:"clusterCIDRs,omitempty"`
+
+	// FenceCanary sizes the probe target that proves the egress fence.
+	// +optional
+	FenceCanary FenceCanarySpec `json:"fenceCanary,omitempty"`
+}
+
+// FenceCanarySpec sizes the fence canary: a listener the gateway tries to
+// reach on 80 and 443, which it must fail to reach. The gateway reports
+// its fence applied only when both are blocked, so the canary is what
+// turns "we wrote a NetworkPolicy" into "the NetworkPolicy works".
+//
+// With no reachable canary the probe is inconclusive, and the gateway goes
+// NotReady rather than serving with an unproven fence. That is why there
+// is more than one replica by default.
+type FenceCanarySpec struct {
+	// +kubebuilder:validation:Minimum=1
+	// +kubebuilder:default=2
+	// +optional
+	Replicas *int32 `json:"replicas,omitempty"`
+
+	// DrainSeconds keeps a terminating canary accepting connections, so a
+	// planned restart cannot be read as a blocked dial and report a fence
+	// that is not there.
+	// +kubebuilder:validation:Minimum=0
+	// +kubebuilder:default=15
+	// +optional
+	DrainSeconds *int32 `json:"drainSeconds,omitempty"`
 }

@@ -378,6 +378,11 @@ func (r *SkquadPlatformReconciler) apiServerEnv(p *platformv1alpha1.SkquadPlatfo
 		{Name: "SKQUAD_LLM_GATEWAY_URL", Value: llmGatewayURL(p)},
 		{Name: "SKQUAD_LITELLM_ADMIN_URL", Value: llmGatewayURL(p)},
 		{Name: "SKQUAD_LLM_GATEWAY_DEPLOYMENT", Value: llmGatewayName(p)},
+		{Name: "SKQUAD_TOOL_GATEWAY_URL", Value: toolGatewayURL(p)},
+		// Which exact ServiceAccount may act as the gateway on the internal
+		// listener. TokenReview says who a caller is; this says what that
+		// caller is allowed to be.
+		{Name: "SKQUAD_INTERNAL_WORKLOAD_ROLES", Value: gatewayServiceAccountUsername(p) + "=gateway"},
 		secretEnv("SKQUAD_LITELLM_MASTER_KEY", masterKeyName, masterKeyKey),
 		secretEnv("SKQUAD_GATEWAY_CALLBACK_TOKEN", masterKeyName, masterKeyKey),
 		secretEnv("SKQUAD_DATABASE_URL", dbName, dbKey),

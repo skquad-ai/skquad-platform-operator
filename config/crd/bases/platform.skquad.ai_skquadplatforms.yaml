@@ -1138,12 +1138,41 @@ spec:
                     description: ToolGatewaySpec defines the desired state of ToolGateway.
                     properties:
                       clusterCIDRs:
+                        default:
+                        - 10.42.0.0/16
+                        - 10.43.0.0/16
                         description: |-
                           ClusterCIDRs are carved out of the gateway's public egress allowance.
-                          Left empty on kind or minikube, the gateway never reaches Ready.
+                          NetworkPolicy can only allow, so "reach the internet but nothing
+                          inside the cluster" has to be written as 0.0.0.0/0 minus these.
+
+                          The defaults are k3s's. On a cluster that uses different ranges they
+                          are wrong, and the gateway will not reach Ready: the fence canary
+                          proves the carve-out by trying to reach a pod IP, so a wrong range
+                          shows up as a gateway that never becomes Ready rather than as a
+                          gateway with no fence.
                         items:
                           type: string
                         type: array
+                      fenceCanary:
+                        description: FenceCanary sizes the probe target that proves
+                          the egress fence.
+                        properties:
+                          drainSeconds:
+                            default: 15
+                            description: |-
+                              DrainSeconds keeps a terminating canary accepting connections, so a
+                              planned restart cannot be read as a blocked dial and report a fence
+                              that is not there.
+                            format: int32
+                            minimum: 0
+                            type: integer
+                          replicas:
+                            default: 2
+                            format: int32
+                            minimum: 1
+                            type: integer
+                        type: object
                       imageDigest:
                         description: |-
                           ImageDigest pins this component to an immutable image. Tags are not

@@ -25,6 +25,8 @@ import (
 
 	appsv1 "k8s.io/api/apps/v1"
 	corev1 "k8s.io/api/core/v1"
+	networkingv1 "k8s.io/api/networking/v1"
+	policyv1 "k8s.io/api/policy/v1"
 	rbacv1 "k8s.io/api/rbac/v1"
 	metav1 "k8s.io/apimachinery/pkg/apis/meta/v1"
 	"k8s.io/apimachinery/pkg/runtime"
@@ -55,6 +57,8 @@ type SkquadPlatformReconciler struct {
 // +kubebuilder:rbac:groups="",resources=services;secrets;serviceaccounts;configmaps,verbs=get;list;watch;create;update;patch;delete
 // +kubebuilder:rbac:groups="",resources=persistentvolumeclaims,verbs=get;list;watch
 // +kubebuilder:rbac:groups=rbac.authorization.k8s.io,resources=roles;rolebindings;clusterroles;clusterrolebindings,verbs=get;list;watch;create;update;patch;delete
+// +kubebuilder:rbac:groups=networking.k8s.io,resources=networkpolicies,verbs=get;list;watch;create;update;patch;delete
+// +kubebuilder:rbac:groups=policy,resources=poddisruptionbudgets,verbs=get;list;watch;create;update;patch;delete
 
 // Kubernetes refuses to let a controller grant rights it does not itself
 // hold, so the operator has to carry every rule it writes into the
@@ -148,10 +152,27 @@ func (r *SkquadPlatformReconciler) Reconcile(ctx context.Context, req ctrl.Reque
 		return r.finish(ctx, &platform, status, platformv1alpha1.PhaseControl)
 	}
 
-	// Phases ToolPlane, Interface and Extras are not implemented yet. The
-	// platform reports the phase it has reached rather than claiming a
-	// readiness it has not earned.
-	return r.finish(ctx, &platform, status, platformv1alpha1.PhaseToolPlane)
+	// Phase ToolPlane. The gateway's readiness is a fail-closed launch
+	// gate: /readyz stays 503 until it can reach the control plane's policy
+	// path and its boundary probe confirms the egress fence. So the
+	// operator adds no fence check of its own -- this Deployment reporting
+	// Ready already means the canary dial was blocked.
+	toolReady, canaryReady, err := r.reconcileToolPlane(ctx, &platform)
+	if err != nil {
+		return ctrl.Result{}, fmt.Errorf("tool plane: %w", err)
+	}
+	status.add(ComponentFenceCanary, canaryReady)
+	status.add(ComponentToolGateway, toolReady)
+
+	if !toolReady || !canaryReady {
+		log.Info("waiting for tool plane", "phase", platformv1alpha1.PhaseToolPlane)
+		return r.finish(ctx, &platform, status, platformv1alpha1.PhaseToolPlane)
+	}
+
+	// Phases Interface and Extras are not implemented yet. The platform
+	// reports the phase it has reached rather than claiming a readiness it
+	// has not earned.
+	return r.finish(ctx, &platform, status, platformv1alpha1.PhaseInterface)
 }
 
 // clusterScopedFinalizer guards the objects that garbage collection cannot
@@ -389,6 +410,8 @@ func (r *SkquadPlatformReconciler) SetupWithManager(mgr ctrl.Manager) error {
 		Owns(&corev1.ServiceAccount{}).
 		Owns(&rbacv1.Role{}).
 		Owns(&rbacv1.RoleBinding{}).
+		Owns(&networkingv1.NetworkPolicy{}).
+		Owns(&policyv1.PodDisruptionBudget{}).
 		Named("skquadplatform").
 		Complete(r)
 }

@@ -23,10 +23,32 @@ import (
 // Component names as they appear in status.components and in the names of
 // the objects each one owns.
 const (
-	ComponentPostgres   = "postgres"
-	ComponentApiServer  = "api-server"
-	ComponentLlmGateway = "llm-gateway"
+	ComponentPostgres    = "postgres"
+	ComponentApiServer   = "api-server"
+	ComponentLlmGateway  = "llm-gateway"
+	ComponentToolGateway = "tool-gateway"
+	ComponentFenceCanary = "fence-canary"
 )
+
+func toolGatewayName(p *platformv1alpha1.SkquadPlatform) string {
+	return p.Name + "-tool-gateway"
+}
+
+func toolGatewaySecretName(p *platformv1alpha1.SkquadPlatform) string {
+	return p.Name + "-tool-gateway"
+}
+
+func fenceCanaryName(p *platformv1alpha1.SkquadPlatform) string {
+	return p.Name + "-fence-canary"
+}
+
+// gatewayServiceAccountUsername is the exact name the api-server matches
+// when deciding whether a caller on its internal listener may act as the
+// gateway. Exact, never a pattern: a wildcard would let any
+// ServiceAccount in the namespace take the role.
+func gatewayServiceAccountUsername(p *platformv1alpha1.SkquadPlatform) string {
+	return "system:serviceaccount:" + p.Namespace + ":" + toolGatewayName(p)
+}
 
 func postgresName(p *platformv1alpha1.SkquadPlatform) string {
 	return p.Name + "-postgres"

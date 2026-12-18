@@ -27,6 +27,7 @@ import (
 const (
 	repoApiServer    = "skquad-api-server"
 	repoLlmGateway   = "skquad-llm-gateway"
+	repoToolGateway  = "skquad-tool-gateway"
 	repoAgentRuntime = "skquad-agent-runtime"
 )
 

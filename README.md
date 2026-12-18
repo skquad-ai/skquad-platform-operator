@@ -4,6 +4,38 @@
 ## Description
 // TODO(user): An in-depth paragraph about your project and overview of use
 
+## Quick start
+
+```sh
+curl -fsSL https://raw.githubusercontent.com/skquad-ai/skquad-platform-operator/main/install.sh | bash
+```
+
+That installs the operator, the Squad and Agent CRDs, and a platform, then
+waits for it to come up. It needs only `kubectl` and a cluster.
+
+**The default is dev mode, which has no authentication**: every caller that
+can reach the API is a platform admin, with no login. It is for trying
+skquad on a local cluster, and the script says so before it starts. For
+anything reachable by other people:
+
+```sh
+curl -fsSL .../install.sh | SKQUAD_AUTH_MODE=oidc \
+  SKQUAD_OIDC_ISSUER=https://idp.example.com \
+  SKQUAD_OIDC_AUDIENCE=skquad \
+  SKQUAD_OIDC_ADMIN_GROUPS=skquad-admins bash
+```
+
+Run `install.sh --help` for the rest of the options.
+
+### Which images this installs
+
+The operator's own image comes from this repository, published by the
+release workflow. The components it installs -- api-server, llm-gateway,
+tool-gateway, web console, embedder, agent runtime, and the skquad
+operator that reconciles Squad and Agent resources -- are upstream's
+images, pulled from `ghcr.io/rossbrigoli` unless `spec.registry` says
+otherwise. This repository neither builds nor publishes those.
+
 ## Getting Started
 
 ### Prerequisites
@@ -85,12 +117,15 @@ dependencies.
 
 2. Using the installer
 
-Users can just run 'kubectl apply -f <URL for YAML BUNDLE>' to install
-the project, i.e.:
+Each release attaches `install.yaml`, with that release's operator image
+written into it:
 
 ```sh
-kubectl apply -f https://raw.githubusercontent.com/<org>/skquad-platform-operator/<tag or branch>/dist/install.yaml
+kubectl apply -f https://github.com/skquad-ai/skquad-platform-operator/releases/latest/download/install.yaml
 ```
+
+That installs the operator alone. For the operator plus the Squad and
+Agent CRDs plus a platform, use `install.sh` -- see Quick start.
 
 ### By providing a Helm Chart
 

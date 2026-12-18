@@ -20,7 +20,7 @@
 #   SKQUAD_OIDC_AUDIENCE  client/audience                  (oidc mode)
 #   SKQUAD_OIDC_ADMIN_GROUPS  comma-separated group claims (oidc mode)
 #   SKQUAD_OPERATOR_IMAGE override the operator image
-#   SKQUAD_REF            git ref to install from          (default: main)
+#   SKQUAD_REF            release tag to install, or 'latest' (default: latest)
 #   SKQUAD_MANIFEST       operator manifests to apply, as a path or URL,
 #                         for an air-gapped or pre-release install
 #   SKQUAD_YES            set to 1 to skip confirmation
@@ -28,7 +28,7 @@
 #
 set -euo pipefail
 
-REPO_RAW="https://raw.githubusercontent.com/skquad-ai/skquad-platform-operator"
+REPO_URL="https://github.com/skquad-ai/skquad-platform-operator"
 UPSTREAM_RAW="https://raw.githubusercontent.com/skquad-ai/skquad"
 
 NAMESPACE="${SKQUAD_NAMESPACE:-skquad}"
@@ -41,7 +41,7 @@ OIDC_ISSUER="${SKQUAD_OIDC_ISSUER:-}"
 OIDC_AUDIENCE="${SKQUAD_OIDC_AUDIENCE:-}"
 OIDC_ADMIN_GROUPS="${SKQUAD_OIDC_ADMIN_GROUPS:-}"
 OPERATOR_IMAGE="${SKQUAD_OPERATOR_IMAGE:-}"
-REF="${SKQUAD_REF:-main}"
+REF="${SKQUAD_REF:-latest}"
 MANIFEST="${SKQUAD_MANIFEST:-}"
 ASSUME_YES="${SKQUAD_YES:-0}"
 TIMEOUT="${SKQUAD_TIMEOUT:-900}"
@@ -125,7 +125,16 @@ confirm "Install skquad into context '${CONTEXT}', namespace '${NAMESPACE}'?" \
   "no terminal to confirm on; set SKQUAD_YES=1 if you are sure about context '${CONTEXT}'"
 
 step "Installing the operator"
-[ -n "$MANIFEST" ] || MANIFEST="${REPO_RAW}/${REF}/dist/install.yaml"
+# The release workflow attaches install.yaml to each release, with the
+# operator image of that release written into it. 'latest' resolves to the
+# newest release; a tag pins it.
+if [ -z "$MANIFEST" ]; then
+  if [ "$REF" = "latest" ]; then
+    MANIFEST="${REPO_URL}/releases/latest/download/install.yaml"
+  else
+    MANIFEST="${REPO_URL}/releases/download/${REF}/install.yaml"
+  fi
+fi
 say "  from: ${dim}${MANIFEST}${off}"
 kubectl apply --server-side -f "$MANIFEST" \
   || die "could not install the operator manifests from ${MANIFEST}"

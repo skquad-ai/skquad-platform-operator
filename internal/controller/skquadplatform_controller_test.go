@@ -43,8 +43,9 @@ func validPlatform(name string) *platformv1alpha1.SkquadPlatform {
 			Version:  "0.2",
 			AuthMode: "oidc",
 			OIDC: &platformv1alpha1.OIDCSpec{
-				Issuer:   "https://issuer.invalid/realms/skquad",
-				Audience: "skquad",
+				Issuer:      "https://issuer.invalid/realms/skquad",
+				Audience:    "skquad",
+				AdminGroups: []string{"skquad-admins"},
 			},
 			Database: platformv1alpha1.DatabaseSpec{
 				Mode: platformv1alpha1.DatabaseBundled,

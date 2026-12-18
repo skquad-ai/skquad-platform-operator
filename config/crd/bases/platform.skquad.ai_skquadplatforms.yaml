@@ -1542,6 +1542,14 @@ spec:
               oidc:
                 description: OIDC is the identity provider the control plane trusts.
                 properties:
+                  adminGroups:
+                    description: |-
+                      AdminGroups are the IdP group claims that map to platform_admin.
+                      Without one, every authenticated user lands as an ordinary user and
+                      nobody can administer the platform -- it comes up and is unusable.
+                    items:
+                      type: string
+                    type: array
                   audience:
                     minLength: 1
                     type: string
@@ -1598,6 +1606,11 @@ spec:
               rule: self.authMode != 'dev' || (has(self.devAuth) && self.devAuth.acknowledgeInsecure)
             - message: devAuth may only be set when authMode is dev
               rule: self.authMode == 'dev' || !has(self.devAuth)
+            - message: 'oidc mode needs oidc.adminGroups, or break-glass enabled:
+                with neither, every user lands as an ordinary user and nobody can
+                administer the platform'
+              rule: self.authMode != 'oidc' || (has(self.oidc) && has(self.oidc.adminGroups)
+                && size(self.oidc.adminGroups) > 0) || (has(self.breakGlass) && self.breakGlass.enabled)
           status:
             description: SkquadPlatformStatus defines the observed state of SkquadPlatform.
             properties:

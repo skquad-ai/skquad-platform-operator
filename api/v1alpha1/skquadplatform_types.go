@@ -145,6 +145,12 @@ type OIDCSpec struct {
 	// +kubebuilder:validation:MinLength=1
 	Audience string `json:"audience"`
 
+	// AdminGroups are the IdP group claims that map to platform_admin.
+	// Without one, every authenticated user lands as an ordinary user and
+	// nobody can administer the platform -- it comes up and is unusable.
+	// +optional
+	AdminGroups []string `json:"adminGroups,omitempty"`
+
 	// ClientSecret holds the web console's OIDC client credentials.
 	// +optional
 	ClientSecret *SecretKeyRef `json:"clientSecret,omitempty"`
@@ -217,6 +223,7 @@ type DevAuthSpec struct {
 // +kubebuilder:validation:XValidation:rule="self.authMode != 'oidc' || has(self.oidc)",message="oidc is required when authMode is oidc"
 // +kubebuilder:validation:XValidation:rule="self.authMode != 'dev' || (has(self.devAuth) && self.devAuth.acknowledgeInsecure)",message="authMode dev requires devAuth.acknowledgeInsecure: true, because it makes every caller a platform admin with no login"
 // +kubebuilder:validation:XValidation:rule="self.authMode == 'dev' || !has(self.devAuth)",message="devAuth may only be set when authMode is dev"
+// +kubebuilder:validation:XValidation:rule="self.authMode != 'oidc' || (has(self.oidc) && has(self.oidc.adminGroups) && size(self.oidc.adminGroups) > 0) || (has(self.breakGlass) && self.breakGlass.enabled)",message="oidc mode needs oidc.adminGroups, or break-glass enabled: with neither, every user lands as an ordinary user and nobody can administer the platform"
 type SkquadPlatformSpec struct {
 	// Version is the upstream skquad release this platform tracks.
 	// +kubebuilder:validation:MinLength=1

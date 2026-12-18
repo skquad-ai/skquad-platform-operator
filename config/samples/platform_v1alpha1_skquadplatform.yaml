@@ -12,6 +12,12 @@ spec:
   oidc:
     issuer: https://example.invalid/realms/skquad
     audience: skquad
+    # The IdP group claims that map to platform_admin. With none, every
+    # user who logs in is an ordinary user and nobody can administer the
+    # platform, so the API refuses this combination unless break-glass is
+    # enabled instead.
+    adminGroups:
+      - skquad-admins
   database:
     mode: Bundled
     bundled:

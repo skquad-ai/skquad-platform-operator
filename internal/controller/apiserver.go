@@ -20,6 +20,7 @@ import (
 	"context"
 	"fmt"
 	"strconv"
+	"strings"
 
 	appsv1 "k8s.io/api/apps/v1"
 	corev1 "k8s.io/api/core/v1"
@@ -396,6 +397,12 @@ func (r *SkquadPlatformReconciler) apiServerEnv(p *platformv1alpha1.SkquadPlatfo
 				corev1.EnvVar{Name: "SKQUAD_OIDC_ISSUER", Value: p.Spec.OIDC.Issuer},
 				corev1.EnvVar{Name: "SKQUAD_OIDC_AUDIENCE", Value: p.Spec.OIDC.Audience},
 			)
+			if len(p.Spec.OIDC.AdminGroups) > 0 {
+				env = append(env, corev1.EnvVar{
+					Name:  "SKQUAD_OIDC_ADMIN_GROUPS",
+					Value: strings.Join(p.Spec.OIDC.AdminGroups, ","),
+				})
+			}
 		}
 	case platformv1alpha1.AuthModeDev:
 		// Absent means loopback only, which inside a cluster means

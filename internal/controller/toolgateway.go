@@ -41,6 +41,8 @@ const (
 	// gateway presents to the control plane's internal listener. The
 	// kubelet rotates it in place and the gateway re-reads it per call, so
 	// rotation needs no restart.
+	// #nosec G101 -- a mount path, not a credential. The token is written
+	// there by the kubelet at runtime and is never in this repository.
 	cpTokenPath = "/var/run/secrets/skquad/cp/token"
 
 	// toolGatewayTokenKey is the shared token the control plane presents to

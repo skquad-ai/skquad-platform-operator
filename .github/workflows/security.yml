@@ -1,0 +1,78 @@
+name: Security
+
+# SCA and SAST for the operator, following the pattern the skquad repo uses
+# (its security-sca and security-sast jobs). Both run on GitHub-hosted
+# runners: unlike that repo's SonarQube job, these tools are plain binaries
+# with nothing to reach on the cluster.
+#
+# The daily run is the point of the schedule. A vulnerability published
+# after the last commit affects this code just as much, and nothing would
+# otherwise look again until somebody pushed.
+
+on:
+  push:
+  pull_request:
+  schedule:
+    # 04:11 ACDT (17:41 UTC). Odd minute to stay out of the cron herd.
+    - cron: "41 17 * * *"
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+concurrency:
+  group: security-${{ github.ref }}
+  cancel-in-progress: true
+
+jobs:
+  sca:
+    name: SCA (govulncheck)
+    runs-on: ubuntu-latest
+    timeout-minutes: 15
+    steps:
+      - name: Clone the code
+        uses: actions/checkout@v7
+
+      - name: Setup Go
+        uses: actions/setup-go@v7
+        with:
+          go-version-file: go.mod
+
+      # @latest rather than a pinned version, which is what the skquad repo
+      # does, and is a different trust model from the pinned Grype binary in
+      # its image scan: a module fetched this way is verified against the Go
+      # checksum database, a transparency log, whereas a marketplace action
+      # resolves a mutable git tag with nothing attesting to it. @latest also
+      # matters more here than elsewhere -- an old govulncheck reports
+      # against an old view of the vulnerability database.
+      - name: Install govulncheck
+        run: go install golang.org/x/vuln/cmd/govulncheck@latest
+
+      # Reports only what this code actually reaches. A vulnerability in a
+      # module we require but never call does not fail the job: it is real
+      # but not exploitable here, and failing on it trains people to ignore
+      # the result.
+      - name: Run govulncheck
+        run: $(go env GOPATH)/bin/govulncheck ./...
+
+  sast:
+    name: SAST (gosec)
+    runs-on: ubuntu-latest
+    timeout-minutes: 15
+    steps:
+      - name: Clone the code
+        uses: actions/checkout@v7
+
+      - name: Setup Go
+        uses: actions/setup-go@v7
+        with:
+          go-version-file: go.mod
+
+      - name: Install gosec
+        run: go install github.com/securego/gosec/v2/cmd/gosec@latest
+
+      # HIGH and above only. Anything suppressed carries a #nosec with the
+      # rule id and the reason on the line itself, so an ignore is reviewed
+      # in the diff that adds it rather than buried in config.
+      - name: Run gosec (fail on HIGH/CRITICAL)
+        run: $(go env GOPATH)/bin/gosec -severity high -sort severity ./...

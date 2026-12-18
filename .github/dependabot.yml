@@ -1,0 +1,35 @@
+version: 2
+updates:
+  # GitHub Actions. Grouped, because a week's action bumps are almost always
+  # unrelated to each other and reviewing them one PR at a time is noise.
+  - package-ecosystem: github-actions
+    directory: /
+    schedule:
+      interval: weekly
+      day: sunday
+      time: "19:00"
+    groups:
+      actions:
+        patterns:
+          - "*"
+
+  # The operator is one Go module. Grouped for the same reason, and because
+  # controller-runtime, client-go and api move together: splitting them
+  # produces PRs that cannot build on their own.
+  - package-ecosystem: gomod
+    directory: /
+    schedule:
+      interval: weekly
+    groups:
+      go:
+        patterns:
+          - "*"
+
+  # Base images. Only golang: has a version Dependabot can move --
+  # gcr.io/distroless/static:nonroot carries no version in its tag, so every
+  # build pulls its current patch release. govulncheck covers the Go
+  # toolchain's own advisories either way.
+  - package-ecosystem: docker
+    directory: /
+    schedule:
+      interval: weekly

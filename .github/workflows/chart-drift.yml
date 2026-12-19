@@ -1,0 +1,34 @@
+name: Chart drift
+
+on:
+  push:
+    branches: [main]
+  pull_request:
+  # The chart lives in another repository, so it can drift while nothing
+  # here changes.
+  schedule:
+    - cron: "17 21 * * 0"
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+jobs:
+  chart-drift:
+    name: Operator and chart settings
+    runs-on: ubuntu-latest
+    timeout-minutes: 5
+    steps:
+      - name: Clone the code
+        uses: actions/checkout@v7
+
+      # main on purpose: the point is to hear about chart changes.
+      - name: Clone the chart
+        uses: actions/checkout@v7
+        with:
+          repository: skquad-ai/skquad
+          path: upstream-skquad
+          sparse-checkout: charts/skquad
+
+      - name: Compare the settings
+        run: make verify-chart-drift CHART_DIR="$GITHUB_WORKSPACE/upstream-skquad/charts/skquad"

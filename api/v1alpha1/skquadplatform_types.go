@@ -225,6 +225,15 @@ type DevAuthSpec struct {
 // +kubebuilder:validation:XValidation:rule="self.authMode == 'dev' || !has(self.devAuth)",message="devAuth may only be set when authMode is dev"
 // +kubebuilder:validation:XValidation:rule="self.authMode != 'oidc' || (has(self.oidc) && has(self.oidc.adminGroups) && size(self.oidc.adminGroups) > 0) || (has(self.breakGlass) && self.breakGlass.enabled)",message="oidc mode needs oidc.adminGroups, or break-glass enabled: with neither, every user lands as an ordinary user and nobody can administer the platform"
 type SkquadPlatformSpec struct {
+	// Namespace the platform's components are installed into. It must
+	// already exist. It cannot be changed afterwards: moving would strand
+	// the database volume and its credentials in the old namespace.
+	// +kubebuilder:validation:MinLength=1
+	// +kubebuilder:validation:MaxLength=63
+	// +kubebuilder:validation:Pattern=`^[a-z0-9]([-a-z0-9]*[a-z0-9])?$`
+	// +kubebuilder:validation:XValidation:rule="self == oldSelf",message="namespace cannot be changed"
+	Namespace string `json:"namespace"`
+
 	// Version is the upstream skquad release this platform tracks.
 	// +kubebuilder:validation:MinLength=1
 	Version string `json:"version"`
@@ -312,8 +321,9 @@ type SkquadPlatformStatus struct {
 
 // +kubebuilder:object:root=true
 // +kubebuilder:subresource:status
-// +kubebuilder:resource:shortName=skp
+// +kubebuilder:resource:scope=Cluster,shortName=skp
 // +kubebuilder:printcolumn:name="Version",type=string,JSONPath=`.spec.version`
+// +kubebuilder:printcolumn:name="Namespace",type=string,JSONPath=`.spec.namespace`
 // +kubebuilder:printcolumn:name="Auth",type=string,JSONPath=`.spec.authMode`
 // +kubebuilder:printcolumn:name="Profile",type=string,JSONPath=`.spec.profile`
 // +kubebuilder:printcolumn:name="Phase",type=string,JSONPath=`.status.phase`

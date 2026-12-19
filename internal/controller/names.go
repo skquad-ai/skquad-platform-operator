@@ -47,7 +47,7 @@ func skquadOperatorName(p *platformv1alpha1.SkquadPlatform) string {
 // the api-server's is: ':' cannot appear in a namespace name, so two
 // installs can never collide.
 func skquadOperatorClusterRoleName(p *platformv1alpha1.SkquadPlatform) string {
-	return p.Namespace + ":" + skquadOperatorName(p)
+	return p.Spec.Namespace + ":" + skquadOperatorName(p)
 }
 
 // webConsoleName does not follow componentName: its objects have been
@@ -78,7 +78,7 @@ func fenceCanaryName(p *platformv1alpha1.SkquadPlatform) string {
 // gateway. Exact, never a pattern: a wildcard would let any
 // ServiceAccount in the namespace take the role.
 func gatewayServiceAccountUsername(p *platformv1alpha1.SkquadPlatform) string {
-	return "system:serviceaccount:" + p.Namespace + ":" + toolGatewayName(p)
+	return "system:serviceaccount:" + p.Spec.Namespace + ":" + toolGatewayName(p)
 }
 
 func postgresName(p *platformv1alpha1.SkquadPlatform) string {
@@ -105,7 +105,7 @@ func apiServerInternalName(p *platformv1alpha1.SkquadPlatform) string {
 // two installs can never collide on it -- a '-' would let namespace
 // "foo-bar" + name "baz" meet namespace "foo" + name "bar-baz".
 func apiServerTokenReviewName(p *platformv1alpha1.SkquadPlatform) string {
-	return p.Namespace + ":" + apiServerName(p)
+	return p.Spec.Namespace + ":" + apiServerName(p)
 }
 
 // internalAudience is the audience the api-server requires on the projected
@@ -113,7 +113,7 @@ func apiServerTokenReviewName(p *platformv1alpha1.SkquadPlatform) string {
 // kube-apiserver audience: a token minted for that would otherwise work
 // against the Kubernetes API as well.
 func internalAudience(p *platformv1alpha1.SkquadPlatform) string {
-	return apiServerName(p) + "." + p.Namespace + ".svc/internal"
+	return apiServerName(p) + "." + p.Spec.Namespace + ".svc/internal"
 }
 
 func llmGatewayName(p *platformv1alpha1.SkquadPlatform) string {

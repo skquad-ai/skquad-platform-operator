@@ -95,7 +95,7 @@ func (r *SkquadPlatformReconciler) ensureOperatorRBAC(
 		binding.Subjects = []rbacv1.Subject{{
 			Kind:      "ServiceAccount",
 			Name:      skquadOperatorName(p),
-			Namespace: p.Namespace,
+			Namespace: p.Spec.Namespace,
 		}}
 		return nil
 	}); err != nil {
@@ -119,7 +119,7 @@ func (r *SkquadPlatformReconciler) ensureOperatorDeployment(
 	spec := p.Spec.Components.Operator
 
 	dep := &appsv1.Deployment{
-		ObjectMeta: metav1.ObjectMeta{Name: skquadOperatorName(p), Namespace: p.Namespace},
+		ObjectMeta: metav1.ObjectMeta{Name: skquadOperatorName(p), Namespace: p.Spec.Namespace},
 	}
 	_, err := controllerutil.CreateOrUpdate(ctx, r.Client, dep, func() error {
 		dep.Labels = labelsFor(p, ComponentOperator)
@@ -147,11 +147,11 @@ func (r *SkquadPlatformReconciler) ensureOperatorDeployment(
 				// Pins where the operator looks for the override
 				// ConfigMaps the control plane writes, so a platform in a
 				// non-default namespace stays consistent.
-				{Name: "SKQUAD_NAMESPACE", Value: p.Namespace},
+				{Name: "SKQUAD_NAMESPACE", Value: p.Spec.Namespace},
 				{Name: "SKQUAD_API_SERVER_SERVICE_ACCOUNT_NAME", Value: apiServerName(p)},
 				{Name: "SKQUAD_AGENT_IMAGE", Value: componentImage(p, repoAgentRuntime, platformv1alpha1.ComponentSpec{})},
 				{Name: envControlPlaneURL, Value: apiServerURL(p)},
-				{Name: "SKQUAD_EMBEDDER_NAMESPACE", Value: p.Namespace},
+				{Name: "SKQUAD_EMBEDDER_NAMESPACE", Value: p.Spec.Namespace},
 			},
 			Resources: spec.Resources,
 			LivenessProbe: &corev1.Probe{

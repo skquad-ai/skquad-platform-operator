@@ -70,7 +70,7 @@ func (r *SkquadPlatformReconciler) reconcileFenceCanary(
 // them would leave the other unproven. The gateway parses this strictly
 // and exits on a bare hostname, so the ports are not optional.
 func fenceCanaryProbeTargets(p *platformv1alpha1.SkquadPlatform) string {
-	host := fmt.Sprintf("%s.%s.svc", fenceCanaryName(p), p.Namespace)
+	host := fmt.Sprintf("%s.%s.svc", fenceCanaryName(p), p.Spec.Namespace)
 	return fmt.Sprintf("%s:%d,%s:%d", host, canaryPortHTTP, host, canaryPortHTTPS)
 }
 
@@ -96,7 +96,7 @@ func (r *SkquadPlatformReconciler) ensureFenceCanaryService(
 	ctx context.Context, p *platformv1alpha1.SkquadPlatform,
 ) error {
 	svc := &corev1.Service{
-		ObjectMeta: metav1.ObjectMeta{Name: fenceCanaryName(p), Namespace: p.Namespace},
+		ObjectMeta: metav1.ObjectMeta{Name: fenceCanaryName(p), Namespace: p.Spec.Namespace},
 	}
 	_, err := controllerutil.CreateOrUpdate(ctx, r.Client, svc, func() error {
 		svc.Labels = labelsFor(p, ComponentFenceCanary)
@@ -133,7 +133,7 @@ func (r *SkquadPlatformReconciler) ensureFenceCanaryPolicy(
 	ctx context.Context, p *platformv1alpha1.SkquadPlatform,
 ) error {
 	policy := &networkingv1.NetworkPolicy{
-		ObjectMeta: metav1.ObjectMeta{Name: fenceCanaryName(p) + "-ingress", Namespace: p.Namespace},
+		ObjectMeta: metav1.ObjectMeta{Name: fenceCanaryName(p) + "-ingress", Namespace: p.Spec.Namespace},
 	}
 	_, err := controllerutil.CreateOrUpdate(ctx, r.Client, policy, func() error {
 		policy.Labels = labelsFor(p, ComponentFenceCanary)
@@ -160,7 +160,7 @@ func (r *SkquadPlatformReconciler) ensureFenceCanaryBudget(
 ) error {
 	name := fenceCanaryName(p)
 	budget := &policyv1.PodDisruptionBudget{
-		ObjectMeta: metav1.ObjectMeta{Name: name, Namespace: p.Namespace},
+		ObjectMeta: metav1.ObjectMeta{Name: name, Namespace: p.Spec.Namespace},
 	}
 
 	// A budget over a single replica would block node drains entirely.
@@ -184,7 +184,7 @@ func (r *SkquadPlatformReconciler) ensureFenceCanaryDeployment(
 	drain := canaryDrain(p)
 
 	dep := &appsv1.Deployment{
-		ObjectMeta: metav1.ObjectMeta{Name: fenceCanaryName(p), Namespace: p.Namespace},
+		ObjectMeta: metav1.ObjectMeta{Name: fenceCanaryName(p), Namespace: p.Spec.Namespace},
 	}
 	_, err := controllerutil.CreateOrUpdate(ctx, r.Client, dep, func() error {
 		dep.Labels = labelsFor(p, ComponentFenceCanary)

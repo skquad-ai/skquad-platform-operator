@@ -197,8 +197,8 @@ apiVersion: platform.skquad.ai/v1alpha1
 kind: SkquadPlatform
 metadata:
   name: ${PLATFORM_NAME}
-  namespace: ${NAMESPACE}
 spec:
+  namespace: ${NAMESPACE}
   version: ${VERSION}
   profile: ${PROFILE}
   authMode: ${AUTH_MODE}
@@ -240,9 +240,9 @@ say ""
 deadline=$(( $(date +%s) + TIMEOUT ))
 last=""
 while [ "$(date +%s)" -lt "$deadline" ]; do
-  phase="$(kubectl -n "$NAMESPACE" get skquadplatform "$PLATFORM_NAME" \
+  phase="$(kubectl get skquadplatform "$PLATFORM_NAME" \
     -o jsonpath='{.status.phase}' 2>/dev/null || true)"
-  ready="$(kubectl -n "$NAMESPACE" get skquadplatform "$PLATFORM_NAME" \
+  ready="$(kubectl get skquadplatform "$PLATFORM_NAME" \
     -o jsonpath='{.status.componentsReady}' 2>/dev/null || true)"
 
   if [ "$phase|$ready" != "$last" ] && [ -n "$phase" ]; then
@@ -254,10 +254,10 @@ while [ "$(date +%s)" -lt "$deadline" ]; do
 
   # Degraded is the operator saying waiting will not help. Its message
   # names what a human has to decide, so show it rather than time out.
-  degraded="$(kubectl -n "$NAMESPACE" get skquadplatform "$PLATFORM_NAME" \
+  degraded="$(kubectl get skquadplatform "$PLATFORM_NAME" \
     -o jsonpath='{.status.conditions[?(@.type=="Degraded")].status}' 2>/dev/null || true)"
   if [ "$degraded" = "True" ]; then
-    msg="$(kubectl -n "$NAMESPACE" get skquadplatform "$PLATFORM_NAME" \
+    msg="$(kubectl get skquadplatform "$PLATFORM_NAME" \
       -o jsonpath='{.status.conditions[?(@.type=="Degraded")].message}' 2>/dev/null || true)"
     die "the platform cannot continue: ${msg}"
   fi
@@ -269,29 +269,29 @@ if [ "${phase:-}" != "Ready" ]; then
   warn "  Timed out after ${TIMEOUT}s in phase '${phase:-unknown}'."
   # The operator records why a phase failed on the resource, so say that
   # rather than making the caller go and find it.
-  reason="$(kubectl -n "$NAMESPACE" get skquadplatform "$PLATFORM_NAME" \
+  reason="$(kubectl get skquadplatform "$PLATFORM_NAME" \
     -o jsonpath='{.status.conditions[?(@.type=="Ready")].reason}' 2>/dev/null || true)"
   if [ "$reason" = "PhaseFailed" ]; then
-    detail="$(kubectl -n "$NAMESPACE" get skquadplatform "$PLATFORM_NAME" \
+    detail="$(kubectl get skquadplatform "$PLATFORM_NAME" \
       -o jsonpath='{.status.conditions[?(@.type=="Ready")].message}' 2>/dev/null || true)"
     warn ""
     warn "  The operator reported: ${detail}"
   fi
   warn "  The operator keeps trying. To see what it is waiting on:"
-  warn "    kubectl -n ${NAMESPACE} get skquadplatform ${PLATFORM_NAME} -o yaml"
+  warn "    kubectl get skquadplatform ${PLATFORM_NAME} -o yaml"
   warn "    kubectl -n ${NAMESPACE} get pods"
   exit 1
 fi
 
 step "skquad is ready"
-kubectl -n "$NAMESPACE" get skquadplatform "$PLATFORM_NAME"
+kubectl get skquadplatform "$PLATFORM_NAME"
 say ""
 say "  Open the console:"
 say "    ${bold}kubectl -n ${NAMESPACE} port-forward svc/skquad-web 8080:80${off}"
 say "    then visit http://localhost:8080"
 say ""
 say "  Remove it again:"
-say "    kubectl -n ${NAMESPACE} delete skquadplatform ${PLATFORM_NAME}"
+say "    kubectl delete skquadplatform ${PLATFORM_NAME}"
 say ""
 if [ "$AUTH_MODE" = "dev" ]; then
   warn "  Reminder: this install has no authentication. Keep it off the network."

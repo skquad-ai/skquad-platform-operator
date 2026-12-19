@@ -29,6 +29,7 @@ import (
 	"k8s.io/apimachinery/pkg/api/resource"
 	metav1 "k8s.io/apimachinery/pkg/apis/meta/v1"
 	"k8s.io/apimachinery/pkg/types"
+	"sigs.k8s.io/controller-runtime/pkg/client"
 	"sigs.k8s.io/controller-runtime/pkg/reconcile"
 
 	platformv1alpha1 "github.com/skquad-ai/skquad-platform-operator/api/v1alpha1"
@@ -38,10 +39,11 @@ import (
 // rejected by the CEL rules rather than reaching the reconciler.
 func validPlatform(name string) *platformv1alpha1.SkquadPlatform {
 	return &platformv1alpha1.SkquadPlatform{
-		ObjectMeta: metav1.ObjectMeta{Name: name, Namespace: "default"},
+		ObjectMeta: metav1.ObjectMeta{Name: name},
 		Spec: platformv1alpha1.SkquadPlatformSpec{
-			Version:  "0.2",
-			AuthMode: "oidc",
+			Namespace: "default",
+			Version:   "0.2",
+			AuthMode:  "oidc",
 			OIDC: &platformv1alpha1.OIDCSpec{
 				Issuer:      "https://issuer.invalid/realms/skquad",
 				Audience:    "skquad",
@@ -465,3 +467,46 @@ func reconcileOnce(ctx context.Context, key types.NamespacedName) (reconcile.Res
 	r := &SkquadPlatformReconciler{Client: k8sClient, Scheme: k8sClient.Scheme()}
 	return r.Reconcile(ctx, reconcile.Request{NamespacedName: key})
 }
+
+var _ = Describe("Cluster scope", func() {
+	const name = "scope-test"
+	const target = "scope-target"
+
+	key := types.NamespacedName{Name: name}
+
+	BeforeEach(func() {
+		ns := &corev1.Namespace{ObjectMeta: metav1.ObjectMeta{Name: target}}
+		Expect(client.IgnoreAlreadyExists(k8sClient.Create(ctx, ns))).To(Succeed())
+
+		platform := validPlatform(name)
+		platform.Spec.Namespace = target
+		Expect(k8sClient.Create(ctx, platform)).To(Succeed())
+	})
+
+	AfterEach(func() {
+		deletePlatform(ctx, key)
+		// The credentials Secret is unowned by design, so remove it here.
+		_ = k8sClient.Delete(ctx, &corev1.Secret{
+			ObjectMeta: metav1.ObjectMeta{Name: name + "-postgres", Namespace: target},
+		})
+	})
+
+	It("installs into spec.namespace and owns what it creates there", func() {
+		r := &SkquadPlatformReconciler{Client: k8sClient, Scheme: k8sClient.Scheme()}
+		_, err := r.Reconcile(ctx, reconcile.Request{NamespacedName: key})
+		Expect(err).NotTo(HaveOccurred())
+
+		var svc corev1.Service
+		Expect(k8sClient.Get(ctx,
+			types.NamespacedName{Name: name + "-postgres", Namespace: target}, &svc)).To(Succeed())
+		Expect(svc.OwnerReferences).To(HaveLen(1))
+		Expect(svc.OwnerReferences[0].Name).To(Equal(name))
+	})
+
+	It("refuses to move to another namespace", func() {
+		var platform platformv1alpha1.SkquadPlatform
+		Expect(k8sClient.Get(ctx, key, &platform)).To(Succeed())
+		platform.Spec.Namespace = "default"
+		Expect(k8sClient.Update(ctx, &platform)).To(MatchError(ContainSubstring("namespace cannot be changed")))
+	})
+})

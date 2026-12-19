@@ -9,8 +9,8 @@ apiVersion: platform.skquad.ai/v1alpha1
 kind: SkquadPlatform
 metadata:
   name: skquad
-  namespace: skquad-dev
 spec:
+  namespace: skquad-dev
   version: arm64
   # Upstream publishes linux/amd64 only; these are locally built images
   # imported into the k3d node.

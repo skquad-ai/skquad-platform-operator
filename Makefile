@@ -157,6 +157,10 @@ lint-config: golangci-lint ## Verify golangci-lint linter configuration
 verify-go-version: ## Check the pinned Go versions all match go.mod
 	@./hack/verify-go-version.sh
 
+.PHONY: verify-chart-drift
+verify-chart-drift: ## Check the operator and the chart set the same SKQUAD_* variables (needs CHART_DIR)
+	@./hack/verify-chart-drift.sh
+
 ##@ Build
 
 .PHONY: build

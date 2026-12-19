@@ -34,7 +34,11 @@ const (
 	repoOperator     = "skquad-operator"
 )
 
-const defaultRegistry = "ghcr.io/rossbrigoli"
+// defaultRegistry is the organisation namespace upstream publishes to:
+// GHCR_NAMESPACE in its images workflow. The personal namespace this
+// replaced carries only latest and sha- tags, so spec.version could name
+// a release there and still not resolve.
+const defaultRegistry = "ghcr.io/skquad-ai"
 
 // componentImage resolves one component's image. A digest pins the exact
 // bytes and wins over the platform version; a version is only a tag, and a

@@ -33,7 +33,7 @@ The operator's own image comes from this repository, published by the
 release workflow. The components it installs -- api-server, llm-gateway,
 tool-gateway, web console, embedder, agent runtime, and the skquad
 operator that reconciles Squad and Agent resources -- are upstream's
-images, pulled from `ghcr.io/rossbrigoli` unless `spec.registry` says
+images, pulled from `ghcr.io/skquad-ai` unless `spec.registry` says
 otherwise. This repository neither builds nor publishes those.
 
 ## Getting Started

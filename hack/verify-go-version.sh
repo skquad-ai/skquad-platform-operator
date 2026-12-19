@@ -52,8 +52,17 @@ elif [ "$(printf '%s' "$toolchain" | cut -d. -f1,2)" != "$want" ]; then
     "toolchain go$toolchain" "expected go$want.x"
 fi
 
-dockerfile_tag="$(awk -F'golang:' '/^FROM golang:/ { split($2, a, " "); print a[1]; exit }' Dockerfile)"
-if [ "$dockerfile_tag" != "$want" ]; then
+# A FROM line can carry flags before the image, such as
+# --platform=$BUILDPLATFORM, so match the image anywhere on the line
+# rather than directly after FROM.
+dockerfile_tag="$(awk '/^FROM .*golang:/ {
+    match($0, /golang:[^ \t]+/)
+    print substr($0, RSTART + 7, RLENGTH - 7)
+    exit
+  }' Dockerfile)"
+if [ -z "$dockerfile_tag" ]; then
+  bad "Dockerfile has no golang base image" "expected a FROM line using golang:$want"
+elif [ "$dockerfile_tag" != "$want" ]; then
   bad "Dockerfile" "FROM golang:$dockerfile_tag" "expected golang:$want"
 fi
 

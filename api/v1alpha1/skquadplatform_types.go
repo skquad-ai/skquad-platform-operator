@@ -230,7 +230,7 @@ type SkquadPlatformSpec struct {
 	Version string `json:"version"`
 
 	// Registry holding the component images.
-	// +kubebuilder:default="ghcr.io/rossbrigoli"
+	// +kubebuilder:default="ghcr.io/skquad-ai"
 	// +optional
 	Registry string `json:"registry,omitempty"`
 

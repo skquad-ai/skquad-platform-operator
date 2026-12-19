@@ -301,7 +301,7 @@ func (r *SkquadPlatformReconciler) ensureApiServerDeployment(
 	}
 	_, err := controllerutil.CreateOrUpdate(ctx, r.Client, dep, func() error {
 		dep.Labels = labelsFor(p, ComponentApiServer)
-		dep.Spec.Replicas = replicasOr(spec.Replicas, 1)
+		dep.Spec.Replicas = replicasOrOne(spec.Replicas)
 		dep.Spec.Selector = &metav1.LabelSelector{MatchLabels: selectorFor(p, ComponentApiServer)}
 		dep.Spec.Template.Labels = labelsFor(p, ComponentApiServer)
 		dep.Spec.Template.Annotations = map[string]string{
@@ -361,7 +361,7 @@ func (r *SkquadPlatformReconciler) apiServerEnv(p *platformv1alpha1.SkquadPlatfo
 		{Name: "SKQUAD_K8S_ENABLED", Value: "true"},
 		{Name: "SKQUAD_K8S_NAMESPACE", Value: p.Namespace},
 		{Name: "SKQUAD_AGENT_IMAGE", Value: componentImage(p, repoAgentRuntime, platformv1alpha1.ComponentSpec{})},
-		{Name: "SKQUAD_CONTROL_PLANE_URL", Value: apiServerURL(p)},
+		{Name: envControlPlaneURL, Value: apiServerURL(p)},
 		{Name: "SKQUAD_LLM_GATEWAY_URL", Value: llmGatewayURL(p)},
 		{Name: "SKQUAD_LITELLM_ADMIN_URL", Value: llmGatewayURL(p)},
 		{Name: "SKQUAD_LLM_GATEWAY_DEPLOYMENT", Value: llmGatewayName(p)},

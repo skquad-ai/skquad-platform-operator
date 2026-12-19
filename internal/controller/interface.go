@@ -104,7 +104,7 @@ func (r *SkquadPlatformReconciler) reconcileEmbedder(
 	}
 	if _, err := controllerutil.CreateOrUpdate(ctx, r.Client, dep, func() error {
 		dep.Labels = labelsFor(p, ComponentEmbedder)
-		dep.Spec.Replicas = replicasOr(spec.Replicas, 1)
+		dep.Spec.Replicas = replicasOrOne(spec.Replicas)
 		dep.Spec.Selector = &metav1.LabelSelector{MatchLabels: selectorFor(p, ComponentEmbedder)}
 		// Recreate, not RollingUpdate: two copies of a model this size
 		// would need twice the memory, and on a GPU node they would
@@ -182,7 +182,7 @@ func (r *SkquadPlatformReconciler) reconcileWebConsole(
 	}
 	if _, err := controllerutil.CreateOrUpdate(ctx, r.Client, dep, func() error {
 		dep.Labels = labelsFor(p, ComponentWebConsole)
-		dep.Spec.Replicas = replicasOr(spec.Replicas, 1)
+		dep.Spec.Replicas = replicasOrOne(spec.Replicas)
 		dep.Spec.Selector = &metav1.LabelSelector{MatchLabels: selectorFor(p, ComponentWebConsole)}
 		dep.Spec.Template.Labels = labelsFor(p, ComponentWebConsole)
 		dep.Spec.Template.Spec.AutomountServiceAccountToken = ptrTo(false)

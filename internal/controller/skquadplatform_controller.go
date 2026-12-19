@@ -429,9 +429,11 @@ func setCondition(conditions *[]metav1.Condition, next metav1.Condition) {
 
 func ptrTo[T any](v T) *T { return &v }
 
-func replicasOr(replicas *int32, fallback int32) *int32 {
+// replicasOrOne defaults an unset replica count. Every component that
+// has a replica setting defaults it to one.
+func replicasOrOne(replicas *int32) *int32 {
 	if replicas == nil {
-		return ptrTo(fallback)
+		return ptrTo(int32(1))
 	}
 	return replicas
 }

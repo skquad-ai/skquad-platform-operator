@@ -22,6 +22,20 @@ linters:
     - unparam
     - unused
   settings:
+    goconst:
+      ignore-tests: true
+      # Kubernetes' own vocabulary. RBAC verbs and resources, probe port
+      # names and env-var values are read straight against kubectl output
+      # and the API reference, so spelling them out is the point. Behind a
+      # named constant an RBAC rule gets harder to review, not easier,
+      # which is the opposite of what this linter is for.
+      ignore-string-values:
+        # RBAC verbs, resources and subject kinds.
+        - '^(get|list|watch|create|update|patch|delete|bind)$'
+        - '^(pods|nodes|events|configmaps|secrets|services|serviceaccounts|namespaces|persistentvolumeclaims)$'
+        - '^(ServiceAccount|skquad\.io)$'
+        # Port names and env-var values.
+        - '^(http|postgres|true|false)$'
     revive:
       rules:
         - name: comment-spacings

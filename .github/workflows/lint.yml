@@ -10,14 +10,23 @@ jobs:
     runs-on: ubuntu-latest
     steps:
       - name: Clone the code
-        uses: actions/checkout@v4
+        uses: actions/checkout@v7
 
       - name: Setup Go
-        uses: actions/setup-go@v5
+        uses: actions/setup-go@v7
         with:
           go-version-file: go.mod
 
+      # The version comes from the file the Makefile also reads, so
+      # `make lint` and CI always run the same linter. Pinned rather than
+      # "latest": golangci-lint adds and retunes linters between
+      # releases, and latest turns CI red on a release nobody here made.
+      #
+      # It does have to move when Go does. A golangci-lint built with an
+      # older Go than go.mod's directive cannot typecheck the code and
+      # reports nonsense -- the v2.1.0 pin this replaced produced 50
+      # bogus "undefined" errors on code that builds.
       - name: Run linter
-        uses: golangci/golangci-lint-action@v8
+        uses: golangci/golangci-lint-action@v9
         with:
-          version: v2.1.0
+          version-file: .golangci-lint-version

@@ -124,6 +124,10 @@ func llmGatewaySecretName(p *platformv1alpha1.SkquadPlatform) string {
 	return llmGatewayName(p)
 }
 
+// envControlPlaneURL is set by every component that calls the control
+// plane. Named once so a rename upstream cannot be half-applied.
+const envControlPlaneURL = "SKQUAD_CONTROL_PLANE_URL"
+
 // labelsFor is the label set every owned object carries. The component
 // label is what tells two Deployments of the same platform apart.
 func labelsFor(p *platformv1alpha1.SkquadPlatform, component string) map[string]string {

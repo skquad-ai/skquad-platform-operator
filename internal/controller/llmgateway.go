@@ -266,7 +266,7 @@ func (r *SkquadPlatformReconciler) ensureLlmGatewayDeployment(
 	}
 	_, err := controllerutil.CreateOrUpdate(ctx, r.Client, dep, func() error {
 		dep.Labels = labelsFor(p, ComponentLlmGateway)
-		dep.Spec.Replicas = replicasOr(spec.Replicas, 1)
+		dep.Spec.Replicas = replicasOrOne(spec.Replicas)
 		dep.Spec.Selector = &metav1.LabelSelector{MatchLabels: selectorFor(p, ComponentLlmGateway)}
 		dep.Spec.Template.Labels = labelsFor(p, ComponentLlmGateway)
 		// This pod never calls the Kubernetes API.
@@ -301,7 +301,7 @@ func (r *SkquadPlatformReconciler) ensureLlmGatewayDeployment(
 				secretEnv("SKQUAD_GATEWAY_CALLBACK_TOKEN", masterKeyName, masterKeyKey),
 				secretEnv("DATABASE_URL", dbName, dbKey),
 				{Name: "LITELLM_MIGRATION_DIR", Value: llmGatewayMigrationDir},
-				{Name: "SKQUAD_CONTROL_PLANE_URL", Value: apiServerURL(p)},
+				{Name: envControlPlaneURL, Value: apiServerURL(p)},
 			},
 			VolumeMounts: []corev1.VolumeMount{{
 				Name:      "config",

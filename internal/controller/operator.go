@@ -123,7 +123,7 @@ func (r *SkquadPlatformReconciler) ensureOperatorDeployment(
 	}
 	_, err := controllerutil.CreateOrUpdate(ctx, r.Client, dep, func() error {
 		dep.Labels = labelsFor(p, ComponentOperator)
-		dep.Spec.Replicas = replicasOr(spec.Replicas, 1)
+		dep.Spec.Replicas = replicasOrOne(spec.Replicas)
 		dep.Spec.Selector = &metav1.LabelSelector{MatchLabels: selectorFor(p, ComponentOperator)}
 		dep.Spec.Template.Labels = labelsFor(p, ComponentOperator)
 		dep.Spec.Template.Spec.ServiceAccountName = skquadOperatorName(p)
@@ -150,7 +150,7 @@ func (r *SkquadPlatformReconciler) ensureOperatorDeployment(
 				{Name: "SKQUAD_NAMESPACE", Value: p.Namespace},
 				{Name: "SKQUAD_API_SERVER_SERVICE_ACCOUNT_NAME", Value: apiServerName(p)},
 				{Name: "SKQUAD_AGENT_IMAGE", Value: componentImage(p, repoAgentRuntime, platformv1alpha1.ComponentSpec{})},
-				{Name: "SKQUAD_CONTROL_PLANE_URL", Value: apiServerURL(p)},
+				{Name: envControlPlaneURL, Value: apiServerURL(p)},
 				{Name: "SKQUAD_EMBEDDER_NAMESPACE", Value: p.Namespace},
 			},
 			Resources: spec.Resources,

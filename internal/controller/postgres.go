@@ -118,7 +118,7 @@ func (r *SkquadPlatformReconciler) ensurePostgresSecret(
 			"database": postgresDatabase,
 			"username": postgresUser,
 			"password": password,
-			"url": fmt.Sprintf("postgres://%s:%s@%s.%s.svc.cluster.local:%d/%s?sslmode=disable",
+			databaseURLKey: fmt.Sprintf("postgres://%s:%s@%s.%s.svc.cluster.local:%d/%s?sslmode=disable",
 				postgresUser, password, postgresName(p), p.Namespace, postgresPort, postgresDatabase),
 		},
 	}
@@ -131,6 +131,10 @@ func (r *SkquadPlatformReconciler) ensurePostgresSecret(
 // migrations on startup; sharing a schema with the api-server's migrations
 // would have the two fight over the same tables.
 const litellmURLKey = "litellm-url"
+
+// databaseURLKey holds the api-server's connection URL, and is also
+// the key expected in a user-supplied external-database Secret.
+const databaseURLKey = "url"
 
 // ensureLitellmURL adds the gateway's connection URL to the Postgres Secret
 // if it is not there yet. It is derived from credentials already in the
@@ -318,11 +322,11 @@ func databaseSecretRef(p *platformv1alpha1.SkquadPlatform) (name, key string) {
 		ref := p.Spec.Database.External
 		k := ref.Key
 		if k == "" {
-			k = "url"
+			k = databaseURLKey
 		}
 		return ref.Name, k
 	}
-	return postgresSecretName(p), "url"
+	return postgresSecretName(p), databaseURLKey
 }
 
 // externalDatabaseReady only checks that the referenced Secret and key

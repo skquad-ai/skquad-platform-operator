@@ -266,7 +266,7 @@ func (r *SkquadPlatformReconciler) ensureToolGatewayDeployment(
 	}
 	_, err := controllerutil.CreateOrUpdate(ctx, r.Client, dep, func() error {
 		dep.Labels = labelsFor(p, ComponentToolGateway)
-		dep.Spec.Replicas = replicasOr(spec.Replicas, 1)
+		dep.Spec.Replicas = replicasOrOne(spec.Replicas)
 		dep.Spec.Selector = &metav1.LabelSelector{MatchLabels: selectorFor(p, ComponentToolGateway)}
 		dep.Spec.Template.Labels = labelsFor(p, ComponentToolGateway)
 		dep.Spec.Template.Spec.ServiceAccountName = toolGatewayName(p)

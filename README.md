@@ -1,170 +1,209 @@
-# skquad-platform-operator
-// TODO(user): Add simple overview of use/purpose
+<div align="center">
 
-## Description
-// TODO(user): An in-depth paragraph about your project and overview of use
+  <img src="https://raw.githubusercontent.com/skquad-ai/skquad/main/docs/images/logo/skquad-banner.png" style="width: 50%; height: auto;" alt="skquad">
+  <br />
+  <div>
+    <a href="https://github.com/skquad-ai/skquad-platform-operator/actions/workflows/test.yml">
+      <img src="https://github.com/skquad-ai/skquad-platform-operator/actions/workflows/test.yml/badge.svg" alt="Tests">
+    </a>
+    <a href="https://github.com/skquad-ai/skquad-platform-operator/actions/workflows/release.yml">
+      <img src="https://github.com/skquad-ai/skquad-platform-operator/actions/workflows/release.yml/badge.svg" alt="Release">
+    </a>
+    <img src="https://img.shields.io/badge/License-Apache%202.0-brightgreen.svg?style=flat" alt="License: Apache 2.0">
+  </div>
+  <br />
+</div>
 
-## Quick start
+The skquad platform operator installs and runs
+[skquad](https://github.com/skquad-ai/skquad) on Kubernetes. You declare a
+`SkquadPlatform` resource, and the operator builds the platform from it in
+dependency order and keeps it that way. It is the alternative to installing the
+upstream Helm chart by hand.
+
+> [!IMPORTANT]
+> skquad and this operator are pre-1.0. The default install has **no
+> authentication**. Read
+> [Security and production use](#security-and-production-use) before deploying
+> anywhere other people or untrusted agents can reach.
+
+## How it works
+
+```text
+SkquadPlatform ──► platform operator
+                        │
+                        ├─ 1. Database        PostgreSQL (bundled or external)
+                        ├─ 2. ControlPlane    API server, LiteLLM gateway
+                        ├─ 3. ToolPlane       tool gateway, fence canary
+                        ├─ 4. Interface       web console, embedder
+                        └─ 5. Extras          skquad operator, optional services
+
+Squad and Agent resources ──► skquad operator ──► per-squad namespaces and agent pods
+```
+
+Each phase waits for the one it depends on. The resource's status shows the
+current phase, how many components are ready, and why a phase failed.
+
+Two operators are involved. The **platform operator** (this repository)
+installs the platform. The **skquad operator** (upstream) is one of the things
+it installs, and reconciles squads and agents.
+
+## Core concepts
+
+| Concept | Meaning |
+| --- | --- |
+| **SkquadPlatform** | One skquad install: version, auth mode, database, profile and per-component settings. |
+| **Phase** | A step of the install, applied only when its dependencies are ready. |
+| **Profile** | The component set: `minimal`, `standard` or `complete`. |
+| **Component override** | `spec.components.<name>.enabled` turns one component on or off, whatever the profile says. |
+
+## Profiles
+
+| Component | `minimal` | `standard` (default) | `complete` |
+| --- | :---: | :---: | :---: |
+| PostgreSQL, API server, LiteLLM gateway, tool gateway | ✓ | ✓ | ✓ |
+| Web console, embedder | | ✓ | ✓ |
+| Browser service, terminal service, agent egress proxy | | | ✓ |
+
+The scoped Kubernetes MCP server (`k8sMcp`) is off in every profile. Turn it on
+only with an explicit scope.
+
+## Getting started
+
+You need:
+
+- **Kubernetes** and **kubectl** with permission to create CRDs and cluster
+  roles. The network plugin should enforce NetworkPolicy.
+- **A default StorageClass** for PostgreSQL and the agent workspaces.
+- **amd64 nodes** for the embedder, which upstream publishes for amd64 only.
+  `install.sh` turns it off when it finds none.
+- **An LLM provider API key**, added after install, so agents can work.
 
 ```sh
 curl -fsSL https://raw.githubusercontent.com/skquad-ai/skquad-platform-operator/main/install.sh | bash
 ```
 
-That installs the operator, the Squad and Agent CRDs, and a platform, then
-waits for it to come up. It needs only `kubectl` and a cluster.
+The script installs the operator, the `Squad` and `Agent` CRDs and a platform
+in the `skquad` namespace, then waits for it to be ready. It asks before it
+changes anything. **The default is dev mode: no login, and every caller is a
+platform admin.** Use it on a local cluster only.
 
-**The default is dev mode, which has no authentication**: every caller that
-can reach the API is a platform admin, with no login. It is for trying
-skquad on a local cluster, and the script says so before it starts. For
-anything reachable by other people:
+With an identity provider:
 
 ```sh
-curl -fsSL .../install.sh | SKQUAD_AUTH_MODE=oidc \
+curl -fsSL https://raw.githubusercontent.com/skquad-ai/skquad-platform-operator/main/install.sh |
+  SKQUAD_AUTH_MODE=oidc \
   SKQUAD_OIDC_ISSUER=https://idp.example.com \
   SKQUAD_OIDC_AUDIENCE=skquad \
   SKQUAD_OIDC_ADMIN_GROUPS=skquad-admins bash
 ```
 
-Run `install.sh --help` for the rest of the options.
+`install.sh --help` lists the other options, such as namespace, version,
+registry and profile.
 
-### Which images this installs
-
-The operator's own image comes from this repository, published by the
-release workflow. The components it installs -- api-server, llm-gateway,
-tool-gateway, web console, embedder, agent runtime, and the skquad
-operator that reconciles Squad and Agent resources -- are upstream's
-images, pulled from `ghcr.io/skquad-ai` unless `spec.registry` says
-otherwise. This repository neither builds nor publishes those.
-
-## Getting Started
-
-### Prerequisites
-- go version v1.24.0+
-- docker version 17.03+.
-- kubectl version v1.11.3+.
-- Access to a Kubernetes v1.11.3+ cluster.
-
-### To Deploy on the cluster
-**Build and push your image to the location specified by `IMG`:**
+### Open the console
 
 ```sh
-make docker-build docker-push IMG=<some-registry>/skquad-platform-operator:tag
+kubectl -n skquad port-forward svc/skquad-web 8080:80
 ```
 
-**NOTE:** This image ought to be published in the personal registry you specified.
-And it is required to have access to pull the image from the working environment.
-Make sure you have the proper permission to the registry if the above commands don’t work.
+Then visit <http://localhost:8080>.
 
-**Install the CRDs into the cluster:**
+> [!WARNING]
+> **Known limitation in dev mode:** through this port-forward the console's API
+> calls return "Not Found", because nothing routes `/api/v1` to the API server
+> without an ingress, and the operator creates none.
+
+### Remove it
 
 ```sh
-make install
+kubectl -n skquad delete skquadplatform skquad
 ```
 
-**Deploy the Manager to the cluster with the image specified by `IMG`:**
+This removes the platform. The operator, the CRDs, the namespaces and the
+database volume stay. Before recreating a platform on a retained volume, read
+[#8](https://github.com/skquad-ai/skquad-platform-operator/issues/8). A full
+uninstall script is tracked in
+[#14](https://github.com/skquad-ai/skquad-platform-operator/issues/14).
 
-```sh
-make deploy IMG=<some-registry>/skquad-platform-operator:tag
+## Configuration
+
+A platform that signs people in with OIDC:
+
+```yaml
+apiVersion: platform.skquad.ai/v1alpha1
+kind: SkquadPlatform
+metadata:
+  name: skquad
+  namespace: skquad
+spec:
+  version: "0.2"
+  profile: standard
+  authMode: oidc
+  oidc:
+    issuer: https://idp.example.com
+    audience: skquad
+    adminGroups:
+      - skquad-admins
+  database:
+    mode: Bundled
 ```
 
-> **NOTE**: If you encounter RBAC errors, you may need to grant yourself cluster-admin
-privileges or be logged in as admin.
+See [`config/samples/`](config/samples/) for more, and
+[`api/v1alpha1/`](api/v1alpha1/skquadplatform_types.go) for every field.
 
-**Create instances of your solution**
-You can apply the samples (examples) from the config/sample:
+## Images
 
-```sh
-kubectl apply -k config/samples/
-```
+The operator's image is built and published from this repository for
+linux/amd64 and linux/arm64. The components it installs are upstream's images,
+pulled from `ghcr.io/skquad-ai` unless `spec.registry` says otherwise. This
+repository neither builds nor publishes those.
 
->**NOTE**: Ensure that the samples has default values to test it out.
-
-### To Uninstall
-**Delete the instances (CRs) from the cluster:**
-
-```sh
-kubectl delete -k config/samples/
-```
-
-**Delete the APIs(CRDs) from the cluster:**
-
-```sh
-make uninstall
-```
-
-**UnDeploy the controller from the cluster:**
-
-```sh
-make undeploy
-```
-
-## Project Distribution
-
-Following the options to release and provide this solution to the users.
-
-### By providing a bundle with all YAML files
-
-1. Build the installer for the image built and published in the registry:
-
-```sh
-make build-installer IMG=<some-registry>/skquad-platform-operator:tag
-```
-
-**NOTE:** The makefile target mentioned above generates an 'install.yaml'
-file in the dist directory. This file contains all the resources built
-with Kustomize, which are necessary to install this project without its
-dependencies.
-
-2. Using the installer
-
-Each release attaches `install.yaml`, with that release's operator image
-written into it:
+Each release attaches an `install.yaml` that installs the operator alone:
 
 ```sh
 kubectl apply -f https://github.com/skquad-ai/skquad-platform-operator/releases/latest/download/install.yaml
 ```
 
-That installs the operator alone. For the operator plus the Squad and
-Agent CRDs plus a platform, use `install.sh` -- see Quick start.
+## Development
 
-### By providing a Helm Chart
-
-1. Build the chart using the optional helm plugin
+You need the Go version in [`go.mod`](go.mod), Docker and `make`.
 
 ```sh
-operator-sdk edit --plugins=helm/v1-alpha
+make test                  # unit and envtest suites
+make lint
+make run                   # run the operator against your kubeconfig's cluster
+make docker-build IMG=<registry>/skquad-platform-operator:tag
+make deploy IMG=<registry>/skquad-platform-operator:tag
+make test-e2e              # needs Kind
 ```
 
-2. See that a chart was generated under 'dist/chart', and users
-can obtain this solution from there.
+CI also checks that the operator and the upstream chart set the same
+`SKQUAD_*` variables: `CHART_DIR=<skquad>/charts/skquad make verify-chart-drift`.
+`make help` lists every target.
 
-**NOTE:** If you change the project, you need to update the Helm Chart
-using the same command above to sync the latest changes. Furthermore,
-if you create webhooks, you need to use the above command with
-the '--force' flag and manually ensure that any custom configuration
-previously added to 'dist/chart/values.yaml' or 'dist/chart/manager/manager.yaml'
-is manually re-applied afterwards.
+## Documentation
+
+| Area | Documents |
+| --- | --- |
+| API | [`SkquadPlatform` types](api/v1alpha1/skquadplatform_types.go), [samples](config/samples/) |
+| skquad itself | [Architecture](https://github.com/skquad-ai/skquad/blob/main/docs/ARCHITECTURE.md), [installation](https://github.com/skquad-ai/skquad/blob/main/docs/installation.md), [identity and security](https://github.com/skquad-ai/skquad/blob/main/docs/identity-security.md) |
+
+## Security and production use
+
+- **Do not expose a dev install.** `install.sh` also sets
+  `devAuth.allowRemote`, so every pod in the cluster, agent pods included, is a
+  platform admin.
+- A real deployment needs OIDC, a production PostgreSQL
+  (`database.mode: External`), TLS in front of the console, a network plugin
+  that enforces NetworkPolicy, and backups.
+- The operator holds broad cluster permissions, because it must hold every
+  permission it grants to the components it installs.
 
 ## Contributing
-// TODO(user): Add detailed information on how you would like others to contribute to this project
 
-**NOTE:** Run `make help` for more information on all potential `make` targets
-
-More information can be found via the [Kubebuilder Documentation](https://book.kubebuilder.io/introduction.html)
+Contributions are welcome through issues and pull requests. Run `make test` and
+`make lint` before opening one.
 
 ## License
 
-Copyright 2026.
-
-Licensed under the Apache License, Version 2.0 (the "License");
-you may not use this file except in compliance with the License.
-You may obtain a copy of the License at
-
-    http://www.apache.org/licenses/LICENSE-2.0
-
-Unless required by applicable law or agreed to in writing, software
-distributed under the License is distributed on an "AS IS" BASIS,
-WITHOUT WARRANTIES OR CONDITIONS OF ANY KIND, either express or implied.
-See the License for the specific language governing permissions and
-limitations under the License.
-
+Apache License 2.0.

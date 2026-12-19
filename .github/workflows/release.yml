@@ -25,9 +25,10 @@ jobs:
     name: Build and publish
     runs-on: ubuntu-latest
     permissions:
-      contents: write   # create the release and upload install.yaml
-      packages: write   # push to ghcr.io
-      id-token: write   # sign the provenance attestation
+      contents: write      # create the release and upload install.yaml
+      packages: write      # push to ghcr.io
+      id-token: write      # sign the provenance attestation
+      attestations: write  # and store it against the repository
     steps:
       - name: Clone the code
         uses: actions/checkout@v7
@@ -64,6 +65,9 @@ jobs:
         uses: docker/metadata-action@v6
         with:
           images: ${{ env.REGISTRY }}/${{ env.IMAGE_NAME }}
+          # The action adds its own latest for a semver tag, which would
+          # duplicate the rule below and hide where the decision is made.
+          flavor: latest=false
           # latest follows full releases only: a -rc or -beta tag is
           # published under its own name and nothing else, so trying a
           # pre-release cannot move what install.sh pulls by default.

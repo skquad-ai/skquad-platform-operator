@@ -114,7 +114,7 @@ func (r *SkquadPlatformReconciler) ensureToolGatewaySecret(
 		return nil
 	}
 
-	key := types.NamespacedName{Name: toolGatewaySecretName(p), Namespace: p.Namespace}
+	key := types.NamespacedName{Name: toolGatewaySecretName(p), Namespace: p.Spec.Namespace}
 	var existing corev1.Secret
 	err := r.Get(ctx, key, &existing)
 	if err == nil {
@@ -147,7 +147,7 @@ func (r *SkquadPlatformReconciler) ensureToolGatewayService(
 	ctx context.Context, p *platformv1alpha1.SkquadPlatform,
 ) error {
 	svc := &corev1.Service{
-		ObjectMeta: metav1.ObjectMeta{Name: toolGatewayName(p), Namespace: p.Namespace},
+		ObjectMeta: metav1.ObjectMeta{Name: toolGatewayName(p), Namespace: p.Spec.Namespace},
 	}
 	_, err := controllerutil.CreateOrUpdate(ctx, r.Client, svc, func() error {
 		svc.Labels = labelsFor(p, ComponentToolGateway)
@@ -176,7 +176,7 @@ func (r *SkquadPlatformReconciler) ensureToolGatewayPolicies(
 	ctx context.Context, p *platformv1alpha1.SkquadPlatform,
 ) error {
 	egress := &networkingv1.NetworkPolicy{
-		ObjectMeta: metav1.ObjectMeta{Name: toolGatewayName(p) + "-egress", Namespace: p.Namespace},
+		ObjectMeta: metav1.ObjectMeta{Name: toolGatewayName(p) + "-egress", Namespace: p.Spec.Namespace},
 	}
 	_, err := controllerutil.CreateOrUpdate(ctx, r.Client, egress, func() error {
 		egress.Labels = labelsFor(p, ComponentToolGateway)
@@ -200,7 +200,7 @@ func (r *SkquadPlatformReconciler) ensureToolGatewayPolicies(
 				// served there.
 				To: []networkingv1.NetworkPolicyPeer{{
 					NamespaceSelector: &metav1.LabelSelector{
-						MatchLabels: map[string]string{"kubernetes.io/metadata.name": p.Namespace},
+						MatchLabels: map[string]string{"kubernetes.io/metadata.name": p.Spec.Namespace},
 					},
 					PodSelector: &metav1.LabelSelector{
 						MatchLabels: selectorFor(p, ComponentApiServer),
@@ -232,7 +232,7 @@ func (r *SkquadPlatformReconciler) ensureToolGatewayPolicies(
 	}
 
 	ingress := &networkingv1.NetworkPolicy{
-		ObjectMeta: metav1.ObjectMeta{Name: toolGatewayName(p) + "-ingress", Namespace: p.Namespace},
+		ObjectMeta: metav1.ObjectMeta{Name: toolGatewayName(p) + "-ingress", Namespace: p.Spec.Namespace},
 	}
 	_, err = controllerutil.CreateOrUpdate(ctx, r.Client, ingress, func() error {
 		ingress.Labels = labelsFor(p, ComponentToolGateway)
@@ -262,7 +262,7 @@ func (r *SkquadPlatformReconciler) ensureToolGatewayDeployment(
 	tokenName, tokenKey := toolGatewayTokenRef(p)
 
 	dep := &appsv1.Deployment{
-		ObjectMeta: metav1.ObjectMeta{Name: toolGatewayName(p), Namespace: p.Namespace},
+		ObjectMeta: metav1.ObjectMeta{Name: toolGatewayName(p), Namespace: p.Spec.Namespace},
 	}
 	_, err := controllerutil.CreateOrUpdate(ctx, r.Client, dep, func() error {
 		dep.Labels = labelsFor(p, ComponentToolGateway)
@@ -360,10 +360,10 @@ func (r *SkquadPlatformReconciler) ensureToolGatewayDeployment(
 
 func apiServerInternalURL(p *platformv1alpha1.SkquadPlatform) string {
 	return fmt.Sprintf("http://%s.%s.svc.cluster.local:%d",
-		apiServerInternalName(p), p.Namespace, apiServerInternalPort)
+		apiServerInternalName(p), p.Spec.Namespace, apiServerInternalPort)
 }
 
 func toolGatewayURL(p *platformv1alpha1.SkquadPlatform) string {
 	return fmt.Sprintf("http://%s.%s.svc.cluster.local:%d",
-		toolGatewayName(p), p.Namespace, toolGatewayPort)
+		toolGatewayName(p), p.Spec.Namespace, toolGatewayPort)
 }

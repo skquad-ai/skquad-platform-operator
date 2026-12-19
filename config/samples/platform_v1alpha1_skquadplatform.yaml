@@ -6,6 +6,8 @@ metadata:
     app.kubernetes.io/managed-by: kustomize
   name: skquadplatform-sample
 spec:
+  # Where the components are installed. The namespace must already exist.
+  namespace: skquad
   version: "0.2"
   profile: standard
   authMode: oidc

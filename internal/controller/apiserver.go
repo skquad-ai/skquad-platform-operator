@@ -80,7 +80,7 @@ func (r *SkquadPlatformReconciler) ensureApiServerRBAC(
 	role := &rbacv1.Role{
 		ObjectMeta: metav1.ObjectMeta{
 			Name:      apiServerName(p),
-			Namespace: p.Namespace,
+			Namespace: p.Spec.Namespace,
 		},
 	}
 	_, err := controllerutil.CreateOrUpdate(ctx, r.Client, role, func() error {
@@ -147,7 +147,7 @@ func (r *SkquadPlatformReconciler) ensureApiServerRBAC(
 	binding := &rbacv1.RoleBinding{
 		ObjectMeta: metav1.ObjectMeta{
 			Name:      apiServerName(p),
-			Namespace: p.Namespace,
+			Namespace: p.Spec.Namespace,
 		},
 	}
 	_, err = controllerutil.CreateOrUpdate(ctx, r.Client, binding, func() error {
@@ -160,7 +160,7 @@ func (r *SkquadPlatformReconciler) ensureApiServerRBAC(
 		binding.Subjects = []rbacv1.Subject{{
 			Kind:      "ServiceAccount",
 			Name:      apiServerName(p),
-			Namespace: p.Namespace,
+			Namespace: p.Spec.Namespace,
 		}}
 		return controllerutil.SetControllerReference(p, binding, r.Scheme)
 	})
@@ -208,7 +208,7 @@ func (r *SkquadPlatformReconciler) ensureApiServerTokenReviewRBAC(
 		binding.Subjects = []rbacv1.Subject{{
 			Kind:      "ServiceAccount",
 			Name:      apiServerName(p),
-			Namespace: p.Namespace,
+			Namespace: p.Spec.Namespace,
 		}}
 		return nil
 	})
@@ -230,7 +230,7 @@ func (r *SkquadPlatformReconciler) ensureBreakGlassConfig(
 	cm := &corev1.ConfigMap{
 		ObjectMeta: metav1.ObjectMeta{
 			Name:      breakGlassConfigName(p),
-			Namespace: p.Namespace,
+			Namespace: p.Spec.Namespace,
 		},
 	}
 	_, err := controllerutil.CreateOrUpdate(ctx, r.Client, cm, func() error {
@@ -252,7 +252,7 @@ func (r *SkquadPlatformReconciler) ensureApiServerServices(
 	ctx context.Context, p *platformv1alpha1.SkquadPlatform,
 ) error {
 	public := &corev1.Service{
-		ObjectMeta: metav1.ObjectMeta{Name: apiServerName(p), Namespace: p.Namespace},
+		ObjectMeta: metav1.ObjectMeta{Name: apiServerName(p), Namespace: p.Spec.Namespace},
 	}
 	_, err := controllerutil.CreateOrUpdate(ctx, r.Client, public, func() error {
 		public.Labels = labelsFor(p, ComponentApiServer)
@@ -274,7 +274,7 @@ func (r *SkquadPlatformReconciler) ensureApiServerServices(
 	// NetworkPolicy can open /internal/v1 to its few callers without also
 	// opening the public API to them.
 	internal := &corev1.Service{
-		ObjectMeta: metav1.ObjectMeta{Name: apiServerInternalName(p), Namespace: p.Namespace},
+		ObjectMeta: metav1.ObjectMeta{Name: apiServerInternalName(p), Namespace: p.Spec.Namespace},
 	}
 	_, err = controllerutil.CreateOrUpdate(ctx, r.Client, internal, func() error {
 		internal.Labels = labelsFor(p, ComponentApiServer)
@@ -297,7 +297,7 @@ func (r *SkquadPlatformReconciler) ensureApiServerDeployment(
 	spec := p.Spec.Components.ApiServer
 
 	dep := &appsv1.Deployment{
-		ObjectMeta: metav1.ObjectMeta{Name: apiServerName(p), Namespace: p.Namespace},
+		ObjectMeta: metav1.ObjectMeta{Name: apiServerName(p), Namespace: p.Spec.Namespace},
 	}
 	_, err := controllerutil.CreateOrUpdate(ctx, r.Client, dep, func() error {
 		dep.Labels = labelsFor(p, ComponentApiServer)
@@ -359,7 +359,7 @@ func (r *SkquadPlatformReconciler) apiServerEnv(p *platformv1alpha1.SkquadPlatfo
 		{Name: "SKQUAD_VERSION", Value: p.Spec.Version},
 		{Name: "SKQUAD_AUTH_MODE", Value: p.Spec.AuthMode},
 		{Name: "SKQUAD_K8S_ENABLED", Value: "true"},
-		{Name: "SKQUAD_K8S_NAMESPACE", Value: p.Namespace},
+		{Name: "SKQUAD_K8S_NAMESPACE", Value: p.Spec.Namespace},
 		{Name: "SKQUAD_AGENT_IMAGE", Value: componentImage(p, repoAgentRuntime, platformv1alpha1.ComponentSpec{})},
 		{Name: envControlPlaneURL, Value: apiServerURL(p)},
 		{Name: "SKQUAD_LLM_GATEWAY_URL", Value: llmGatewayURL(p)},
@@ -382,7 +382,7 @@ func (r *SkquadPlatformReconciler) apiServerEnv(p *platformv1alpha1.SkquadPlatfo
 	if embedderEnabled(p) {
 		env = append(env, corev1.EnvVar{
 			Name:  "SKQUAD_MEMORY_EMBEDDER_URL",
-			Value: fmt.Sprintf("http://%s.%s.svc.cluster.local:%d/v1", embedderName(p), p.Namespace, embedderPort),
+			Value: fmt.Sprintf("http://%s.%s.svc.cluster.local:%d/v1", embedderName(p), p.Spec.Namespace, embedderPort),
 		})
 	}
 
@@ -426,7 +426,7 @@ func (r *SkquadPlatformReconciler) apiServerEnv(p *platformv1alpha1.SkquadPlatfo
 }
 
 func apiServerURL(p *platformv1alpha1.SkquadPlatform) string {
-	return fmt.Sprintf("http://%s.%s.svc.cluster.local", apiServerName(p), p.Namespace)
+	return fmt.Sprintf("http://%s.%s.svc.cluster.local", apiServerName(p), p.Spec.Namespace)
 }
 
 func breakGlassConfigName(p *platformv1alpha1.SkquadPlatform) string {

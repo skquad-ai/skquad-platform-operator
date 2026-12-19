@@ -126,7 +126,7 @@ func (r *SkquadPlatformReconciler) ensureLlmGatewaySecret(
 		return nil
 	}
 
-	key := types.NamespacedName{Name: llmGatewaySecretName(p), Namespace: p.Namespace}
+	key := types.NamespacedName{Name: llmGatewaySecretName(p), Namespace: p.Spec.Namespace}
 	var existing corev1.Secret
 	err := r.Get(ctx, key, &existing)
 	if err == nil {
@@ -178,7 +178,7 @@ func (r *SkquadPlatformReconciler) gatewayKeyWasIssued(
 		return false, nil
 	}
 	var secret corev1.Secret
-	err := r.Get(ctx, types.NamespacedName{Name: postgresSecretName(p), Namespace: p.Namespace}, &secret)
+	err := r.Get(ctx, types.NamespacedName{Name: postgresSecretName(p), Namespace: p.Spec.Namespace}, &secret)
 	if apierrors.IsNotFound(err) {
 		return false, nil
 	}
@@ -195,7 +195,7 @@ func (r *SkquadPlatformReconciler) markGatewayKeyIssued(
 		return nil
 	}
 	var secret corev1.Secret
-	key := types.NamespacedName{Name: postgresSecretName(p), Namespace: p.Namespace}
+	key := types.NamespacedName{Name: postgresSecretName(p), Namespace: p.Spec.Namespace}
 	if err := r.Get(ctx, key, &secret); err != nil {
 		return err
 	}
@@ -216,7 +216,7 @@ func (r *SkquadPlatformReconciler) ensureLlmGatewayConfig(
 	cm := &corev1.ConfigMap{
 		ObjectMeta: metav1.ObjectMeta{
 			Name:      llmGatewayName(p),
-			Namespace: p.Namespace,
+			Namespace: p.Spec.Namespace,
 		},
 	}
 	_, err := controllerutil.CreateOrUpdate(ctx, r.Client, cm, func() error {
@@ -233,7 +233,7 @@ func (r *SkquadPlatformReconciler) ensureLlmGatewayService(
 	svc := &corev1.Service{
 		ObjectMeta: metav1.ObjectMeta{
 			Name:      llmGatewayName(p),
-			Namespace: p.Namespace,
+			Namespace: p.Spec.Namespace,
 		},
 	}
 	_, err := controllerutil.CreateOrUpdate(ctx, r.Client, svc, func() error {
@@ -261,7 +261,7 @@ func (r *SkquadPlatformReconciler) ensureLlmGatewayDeployment(
 	dep := &appsv1.Deployment{
 		ObjectMeta: metav1.ObjectMeta{
 			Name:      llmGatewayName(p),
-			Namespace: p.Namespace,
+			Namespace: p.Spec.Namespace,
 		},
 	}
 	_, err := controllerutil.CreateOrUpdate(ctx, r.Client, dep, func() error {
@@ -342,5 +342,5 @@ func (r *SkquadPlatformReconciler) ensureLlmGatewayDeployment(
 }
 
 func llmGatewayURL(p *platformv1alpha1.SkquadPlatform) string {
-	return fmt.Sprintf("http://%s.%s.svc.cluster.local:%d", llmGatewayName(p), p.Namespace, llmGatewayPort)
+	return fmt.Sprintf("http://%s.%s.svc.cluster.local:%d", llmGatewayName(p), p.Spec.Namespace, llmGatewayPort)
 }

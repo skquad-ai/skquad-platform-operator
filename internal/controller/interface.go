@@ -82,7 +82,7 @@ func (r *SkquadPlatformReconciler) reconcileEmbedder(
 	spec := p.Spec.Components.Embedder
 
 	svc := &corev1.Service{
-		ObjectMeta: metav1.ObjectMeta{Name: embedderName(p), Namespace: p.Namespace},
+		ObjectMeta: metav1.ObjectMeta{Name: embedderName(p), Namespace: p.Spec.Namespace},
 	}
 	if _, err := controllerutil.CreateOrUpdate(ctx, r.Client, svc, func() error {
 		svc.Labels = labelsFor(p, ComponentEmbedder)
@@ -100,7 +100,7 @@ func (r *SkquadPlatformReconciler) reconcileEmbedder(
 	}
 
 	dep := &appsv1.Deployment{
-		ObjectMeta: metav1.ObjectMeta{Name: embedderName(p), Namespace: p.Namespace},
+		ObjectMeta: metav1.ObjectMeta{Name: embedderName(p), Namespace: p.Spec.Namespace},
 	}
 	if _, err := controllerutil.CreateOrUpdate(ctx, r.Client, dep, func() error {
 		dep.Labels = labelsFor(p, ComponentEmbedder)
@@ -160,7 +160,7 @@ func (r *SkquadPlatformReconciler) reconcileWebConsole(
 	spec := p.Spec.Components.WebConsole
 
 	svc := &corev1.Service{
-		ObjectMeta: metav1.ObjectMeta{Name: webConsoleName(p), Namespace: p.Namespace},
+		ObjectMeta: metav1.ObjectMeta{Name: webConsoleName(p), Namespace: p.Spec.Namespace},
 	}
 	if _, err := controllerutil.CreateOrUpdate(ctx, r.Client, svc, func() error {
 		svc.Labels = labelsFor(p, ComponentWebConsole)
@@ -178,7 +178,7 @@ func (r *SkquadPlatformReconciler) reconcileWebConsole(
 	}
 
 	dep := &appsv1.Deployment{
-		ObjectMeta: metav1.ObjectMeta{Name: webConsoleName(p), Namespace: p.Namespace},
+		ObjectMeta: metav1.ObjectMeta{Name: webConsoleName(p), Namespace: p.Spec.Namespace},
 	}
 	if _, err := controllerutil.CreateOrUpdate(ctx, r.Client, dep, func() error {
 		dep.Labels = labelsFor(p, ComponentWebConsole)
@@ -291,7 +291,7 @@ func (r *SkquadPlatformReconciler) deleteOwned(
 ) error {
 	for _, obj := range kinds {
 		obj.SetName(name)
-		obj.SetNamespace(p.Namespace)
+		obj.SetNamespace(p.Spec.Namespace)
 		if err := client.IgnoreNotFound(r.Delete(ctx, obj)); err != nil {
 			return fmt.Errorf("removing %s: %w", name, err)
 		}

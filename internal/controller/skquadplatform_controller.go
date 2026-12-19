@@ -504,7 +504,7 @@ func (r *SkquadPlatformReconciler) ensureServiceAccount(
 	ctx context.Context, p *platformv1alpha1.SkquadPlatform, name, component string,
 ) error {
 	sa := &corev1.ServiceAccount{
-		ObjectMeta: metav1.ObjectMeta{Name: name, Namespace: p.Namespace},
+		ObjectMeta: metav1.ObjectMeta{Name: name, Namespace: p.Spec.Namespace},
 	}
 	_, err := controllerutil.CreateOrUpdate(ctx, r.Client, sa, func() error {
 		sa.Labels = labelsFor(p, component)

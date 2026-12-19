@@ -83,7 +83,7 @@ var ErrOrphanedPostgresVolume = errors.New("postgres volume exists but its crede
 func (r *SkquadPlatformReconciler) ensurePostgresSecret(
 	ctx context.Context, p *platformv1alpha1.SkquadPlatform,
 ) error {
-	key := types.NamespacedName{Name: postgresSecretName(p), Namespace: p.Namespace}
+	key := types.NamespacedName{Name: postgresSecretName(p), Namespace: p.Spec.Namespace}
 	var existing corev1.Secret
 	err := r.Get(ctx, key, &existing)
 	if err == nil {
@@ -119,7 +119,7 @@ func (r *SkquadPlatformReconciler) ensurePostgresSecret(
 			"username": postgresUser,
 			"password": password,
 			databaseURLKey: fmt.Sprintf("postgres://%s:%s@%s.%s.svc.cluster.local:%d/%s?sslmode=disable",
-				postgresUser, password, postgresName(p), p.Namespace, postgresPort, postgresDatabase),
+				postgresUser, password, postgresName(p), p.Spec.Namespace, postgresPort, postgresDatabase),
 		},
 	}
 	// No ownerReference, by design -- see this function's comment.
@@ -148,7 +148,7 @@ const databaseURLKey = "url"
 func (r *SkquadPlatformReconciler) ensureLitellmURL(
 	ctx context.Context, p *platformv1alpha1.SkquadPlatform,
 ) error {
-	key := types.NamespacedName{Name: postgresSecretName(p), Namespace: p.Namespace}
+	key := types.NamespacedName{Name: postgresSecretName(p), Namespace: p.Spec.Namespace}
 	var secret corev1.Secret
 	if err := r.Get(ctx, key, &secret); err != nil {
 		return err
@@ -170,7 +170,7 @@ func (r *SkquadPlatformReconciler) ensureLitellmURL(
 
 func litellmURL(p *platformv1alpha1.SkquadPlatform, password string) string {
 	return fmt.Sprintf("postgres://%s:%s@%s.%s.svc.cluster.local:%d/%s?sslmode=disable&schema=litellm",
-		postgresUser, password, postgresName(p), p.Namespace, postgresPort, postgresDatabase)
+		postgresUser, password, postgresName(p), p.Spec.Namespace, postgresPort, postgresDatabase)
 }
 
 // llmGatewayDatabaseRef is where the gateway reads its connection URL.
@@ -194,7 +194,7 @@ func (r *SkquadPlatformReconciler) postgresVolumeExists(
 	// One replica, so one claim: data-<statefulset>-0.
 	key := types.NamespacedName{
 		Name:      fmt.Sprintf("data-%s-0", postgresName(p)),
-		Namespace: p.Namespace,
+		Namespace: p.Spec.Namespace,
 	}
 	var pvc corev1.PersistentVolumeClaim
 	err := r.Get(ctx, key, &pvc)
@@ -213,7 +213,7 @@ func (r *SkquadPlatformReconciler) ensurePostgresService(
 	svc := &corev1.Service{
 		ObjectMeta: metav1.ObjectMeta{
 			Name:      postgresName(p),
-			Namespace: p.Namespace,
+			Namespace: p.Spec.Namespace,
 		},
 	}
 	_, err := controllerutil.CreateOrUpdate(ctx, r.Client, svc, func() error {
@@ -251,7 +251,7 @@ func (r *SkquadPlatformReconciler) ensurePostgresStatefulSet(
 	sts := &appsv1.StatefulSet{
 		ObjectMeta: metav1.ObjectMeta{
 			Name:      postgresName(p),
-			Namespace: p.Namespace,
+			Namespace: p.Spec.Namespace,
 		},
 	}
 	secretName := postgresSecretName(p)
@@ -337,7 +337,7 @@ func (r *SkquadPlatformReconciler) externalDatabaseReady(
 ) (bool, error) {
 	name, key := databaseSecretRef(p)
 	var secret corev1.Secret
-	err := r.Get(ctx, types.NamespacedName{Name: name, Namespace: p.Namespace}, &secret)
+	err := r.Get(ctx, types.NamespacedName{Name: name, Namespace: p.Spec.Namespace}, &secret)
 	if apierrors.IsNotFound(err) {
 		return false, nil
 	}

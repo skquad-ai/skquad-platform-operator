@@ -14,11 +14,14 @@ spec:
     shortNames:
     - skp
     singular: skquadplatform
-  scope: Namespaced
+  scope: Cluster
   versions:
   - additionalPrinterColumns:
     - jsonPath: .spec.version
       name: Version
+      type: string
+    - jsonPath: .spec.namespace
+      name: Namespace
       type: string
     - jsonPath: .spec.authMode
       name: Auth
@@ -1599,6 +1602,18 @@ spec:
                 required:
                 - acknowledgeInsecure
                 type: object
+              namespace:
+                description: |-
+                  Namespace the platform's components are installed into. It must
+                  already exist. It cannot be changed afterwards: moving would strand
+                  the database volume and its credentials in the old namespace.
+                maxLength: 63
+                minLength: 1
+                pattern: ^[a-z0-9]([-a-z0-9]*[a-z0-9])?$
+                type: string
+                x-kubernetes-validations:
+                - message: namespace cannot be changed
+                  rule: self == oldSelf
               oidc:
                 description: OIDC is the identity provider the control plane trusts.
                 properties:
@@ -1656,6 +1671,7 @@ spec:
             required:
             - authMode
             - database
+            - namespace
             - version
             type: object
             x-kubernetes-validations:

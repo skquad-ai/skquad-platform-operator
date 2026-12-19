@@ -76,3 +76,29 @@ jobs:
       # in the diff that adds it rather than buried in config.
       - name: Run gosec (fail on HIGH/CRITICAL)
         run: $(go env GOPATH)/bin/gosec -severity high -sort severity ./...
+
+  secrets:
+    name: Secrets (gitleaks)
+    runs-on: ubuntu-latest
+    timeout-minutes: 15
+    steps:
+      # A removed credential stays reachable in the objects, so a shallow
+      # clone reports clean on a repository that is not.
+      - name: Clone the code
+        uses: actions/checkout@v7
+        with:
+          fetch-depth: 0
+
+      # The binary, not gitleaks-action, which asks organization-owned
+      # repositories for a GITLEAKS_LICENSE. Pinned, unlike govulncheck
+      # above, where a current vulnerability database is the whole point.
+      #
+      # --redact matters: this repository is public, so its Actions logs are
+      # world-readable, and gitleaks prints the match by default. Without it
+      # the job publishes the secret it just caught.
+      - name: Run gitleaks over the full history
+        run: |
+          docker run --rm \
+            -v "$PWD:/repo:ro" \
+            ghcr.io/gitleaks/gitleaks:v8.30.1 \
+            git /repo --redact --no-banner --verbose

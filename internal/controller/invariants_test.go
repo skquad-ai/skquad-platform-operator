@@ -273,13 +273,13 @@ var _ = Describe("Reconciler invariants", func() {
 
 			// A tag can move under a running platform; a digest cannot.
 			Expect(componentImage(p, repoApiServer, spec)).
-				To(Equal("ghcr.io/rossbrigoli/skquad-api-server@" + digest))
+				To(Equal("ghcr.io/skquad-ai/skquad-api-server@" + digest))
 		})
 
 		It("uses the platform version as the tag when no digest is pinned", func() {
 			p := validPlatform("img")
 			Expect(componentImage(p, repoApiServer, platformv1alpha1.ComponentSpec{})).
-				To(Equal("ghcr.io/rossbrigoli/skquad-api-server:0.2"))
+				To(Equal("ghcr.io/skquad-ai/skquad-api-server:0.2"))
 		})
 
 		It("honours a registry override so a mirror repoints every component", func() {

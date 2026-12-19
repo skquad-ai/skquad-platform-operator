@@ -5,6 +5,20 @@ on:
   pull_request:
 
 jobs:
+  # Its own job rather than a step on the linter, so a drifted image tag
+  # is reported as what it is instead of arriving as a lint failure.
+  # Needs no Go: it compares the numbers people wrote by hand.
+  go-version-pins:
+    name: Go version pins
+    runs-on: ubuntu-latest
+    timeout-minutes: 5
+    steps:
+      - name: Clone the code
+        uses: actions/checkout@v7
+
+      - name: Check the pins against go.mod
+        run: make verify-go-version
+
   lint:
     name: Run on Ubuntu
     runs-on: ubuntu-latest

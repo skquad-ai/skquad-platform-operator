@@ -153,6 +153,10 @@ lint-fix: golangci-lint ## Run golangci-lint linter and perform fixes
 lint-config: golangci-lint ## Verify golangci-lint linter configuration
 	$(GOLANGCI_LINT) config verify
 
+.PHONY: verify-go-version
+verify-go-version: ## Check the pinned Go versions all match go.mod
+	@./hack/verify-go-version.sh
+
 ##@ Build
 
 .PHONY: build

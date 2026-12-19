@@ -33,8 +33,14 @@ const (
 	ComponentOperator    = "operator"
 )
 
+// componentName is the one rule for naming an object a component owns. A
+// new component needs no new rule, only its constant above.
+func componentName(p *platformv1alpha1.SkquadPlatform, component string) string {
+	return p.Name + "-" + component
+}
+
 func skquadOperatorName(p *platformv1alpha1.SkquadPlatform) string {
-	return p.Name + "-operator"
+	return componentName(p, ComponentOperator)
 }
 
 // skquadOperatorClusterRoleName is namespaced by ':' for the same reason
@@ -44,24 +50,27 @@ func skquadOperatorClusterRoleName(p *platformv1alpha1.SkquadPlatform) string {
 	return p.Namespace + ":" + skquadOperatorName(p)
 }
 
+// webConsoleName does not follow componentName: its objects have been
+// named "-web" since the first release, and deriving it from
+// ComponentWebConsole would rename live Deployments and Services.
 func webConsoleName(p *platformv1alpha1.SkquadPlatform) string {
 	return p.Name + "-web"
 }
 
 func embedderName(p *platformv1alpha1.SkquadPlatform) string {
-	return p.Name + "-embedder"
+	return componentName(p, ComponentEmbedder)
 }
 
 func toolGatewayName(p *platformv1alpha1.SkquadPlatform) string {
-	return p.Name + "-tool-gateway"
+	return componentName(p, ComponentToolGateway)
 }
 
 func toolGatewaySecretName(p *platformv1alpha1.SkquadPlatform) string {
-	return p.Name + "-tool-gateway"
+	return toolGatewayName(p)
 }
 
 func fenceCanaryName(p *platformv1alpha1.SkquadPlatform) string {
-	return p.Name + "-fence-canary"
+	return componentName(p, ComponentFenceCanary)
 }
 
 // gatewayServiceAccountUsername is the exact name the api-server matches
@@ -73,15 +82,15 @@ func gatewayServiceAccountUsername(p *platformv1alpha1.SkquadPlatform) string {
 }
 
 func postgresName(p *platformv1alpha1.SkquadPlatform) string {
-	return p.Name + "-postgres"
+	return componentName(p, ComponentPostgres)
 }
 
 func postgresSecretName(p *platformv1alpha1.SkquadPlatform) string {
-	return p.Name + "-postgres"
+	return postgresName(p)
 }
 
 func apiServerName(p *platformv1alpha1.SkquadPlatform) string {
-	return p.Name + "-api-server"
+	return componentName(p, ComponentApiServer)
 }
 
 // apiServerInternalName is the Service in front of the api-server's second
@@ -108,11 +117,11 @@ func internalAudience(p *platformv1alpha1.SkquadPlatform) string {
 }
 
 func llmGatewayName(p *platformv1alpha1.SkquadPlatform) string {
-	return p.Name + "-llm-gateway"
+	return componentName(p, ComponentLlmGateway)
 }
 
 func llmGatewaySecretName(p *platformv1alpha1.SkquadPlatform) string {
-	return p.Name + "-llm-gateway"
+	return llmGatewayName(p)
 }
 
 // labelsFor is the label set every owned object carries. The component

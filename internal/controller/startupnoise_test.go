@@ -69,7 +69,7 @@ var _ = Describe("Startup readiness reads", func() {
 		Expect(k8sClient.Status().Update(ctx, live)).To(Succeed())
 
 		_, err := (&SkquadPlatformReconciler{Client: k8sClient, Scheme: k8sClient.Scheme()}).
-			finish(ctx, stale, newStatusBuilder(), platformv1alpha1.PhaseControl)
+			finish(ctx, stale, &statusBuilder{}, platformv1alpha1.PhaseControl)
 		Expect(err).To(HaveOccurred(), "the stale write has to be refused for this test to mean anything")
 
 		// Reconcile sees this error only after a phase has wrapped it, and

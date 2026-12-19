@@ -63,14 +63,7 @@ func (r *SkquadPlatformReconciler) reconcileSkquadOperator(
 func (r *SkquadPlatformReconciler) ensureOperatorServiceAccount(
 	ctx context.Context, p *platformv1alpha1.SkquadPlatform,
 ) error {
-	sa := &corev1.ServiceAccount{
-		ObjectMeta: metav1.ObjectMeta{Name: skquadOperatorName(p), Namespace: p.Namespace},
-	}
-	_, err := controllerutil.CreateOrUpdate(ctx, r.Client, sa, func() error {
-		sa.Labels = labelsFor(p, ComponentOperator)
-		return controllerutil.SetControllerReference(p, sa, r.Scheme)
-	})
-	return err
+	return r.ensureServiceAccount(ctx, p, skquadOperatorName(p), ComponentOperator)
 }
 
 // ensureOperatorRBAC grants the skquad operator what it needs across the
@@ -162,12 +155,12 @@ func (r *SkquadPlatformReconciler) ensureOperatorDeployment(
 			},
 			Resources: spec.Resources,
 			LivenessProbe: &corev1.Probe{
-				ProbeHandler:        httpProbeOn("/healthz", "health"),
+				ProbeHandler:        httpProbe("/healthz", "health"),
 				InitialDelaySeconds: 15,
 				PeriodSeconds:       20,
 			},
 			ReadinessProbe: &corev1.Probe{
-				ProbeHandler:        httpProbeOn("/readyz", "health"),
+				ProbeHandler:        httpProbe("/readyz", "health"),
 				InitialDelaySeconds: 5,
 				PeriodSeconds:       10,
 			},

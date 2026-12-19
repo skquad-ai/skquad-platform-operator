@@ -17,11 +17,13 @@ limitations under the License.
 package controller
 
 import (
+	"cmp"
 	"context"
 	"fmt"
 
 	appsv1 "k8s.io/api/apps/v1"
 	corev1 "k8s.io/api/core/v1"
+	"k8s.io/apimachinery/pkg/api/resource"
 	metav1 "k8s.io/apimachinery/pkg/apis/meta/v1"
 	"k8s.io/apimachinery/pkg/util/intstr"
 	"sigs.k8s.io/controller-runtime/pkg/client"
@@ -128,7 +130,7 @@ func (r *SkquadPlatformReconciler) reconcileEmbedder(
 			VolumeMounts: []corev1.VolumeMount{{Name: "tmp", MountPath: "/tmp"}},
 			Resources:    spec.Resources,
 			ReadinessProbe: &corev1.Probe{
-				ProbeHandler:        httpProbeOn("/health", "http"),
+				ProbeHandler:        httpProbe("/health", "http"),
 				InitialDelaySeconds: 5,
 				PeriodSeconds:       5,
 				TimeoutSeconds:      3,
@@ -137,7 +139,7 @@ func (r *SkquadPlatformReconciler) reconcileEmbedder(
 				FailureThreshold: 60,
 			},
 			LivenessProbe: &corev1.Probe{
-				ProbeHandler:        httpProbeOn("/health", "http"),
+				ProbeHandler:        httpProbe("/health", "http"),
 				InitialDelaySeconds: 30,
 				PeriodSeconds:       15,
 				TimeoutSeconds:      5,
@@ -192,7 +194,7 @@ func (r *SkquadPlatformReconciler) reconcileWebConsole(
 			Name: "next-image-cache",
 			VolumeSource: corev1.VolumeSource{
 				EmptyDir: &corev1.EmptyDirVolumeSource{
-					SizeLimit: ptrTo(resourceQuantity("256Mi")),
+					SizeLimit: ptrTo(resource.MustParse("256Mi")),
 				},
 			},
 		}}
@@ -251,10 +253,9 @@ func webConsoleEnv(p *platformv1alpha1.SkquadPlatform) []corev1.EnvVar {
 			corev1.EnvVar{Name: "SKQUAD_OIDC_ISSUER", Value: p.Spec.OIDC.Issuer},
 			corev1.EnvVar{Name: "SKQUAD_OIDC_CLIENT_ID", Value: p.Spec.OIDC.Audience},
 		)
-		if ref := spec.OIDCSecret; ref != nil {
-			env = append(env, optionalSecretEnv("SKQUAD_OIDC_CLIENT_SECRET", ref.Name, keyOr(ref.Key, "client-secret")))
-		} else if ref := p.Spec.OIDC.ClientSecret; ref != nil {
-			env = append(env, optionalSecretEnv("SKQUAD_OIDC_CLIENT_SECRET", ref.Name, keyOr(ref.Key, "client-secret")))
+		// The console's own secret wins over the platform-wide one.
+		if ref := cmp.Or(spec.OIDCSecret, p.Spec.OIDC.ClientSecret); ref != nil {
+			env = append(env, optionalSecretEnv("SKQUAD_OIDC_CLIENT_SECRET", ref.Name, cmp.Or(ref.Key, "client-secret")))
 		}
 		if spec.PublicBaseURL != "" {
 			env = append(env, corev1.EnvVar{

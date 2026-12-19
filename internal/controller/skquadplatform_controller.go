@@ -20,7 +20,6 @@ import (
 	"context"
 	"errors"
 	"fmt"
-	"strings"
 	"time"
 
 	appsv1 "k8s.io/api/apps/v1"
@@ -29,7 +28,6 @@ import (
 	policyv1 "k8s.io/api/policy/v1"
 	rbacv1 "k8s.io/api/rbac/v1"
 	apierrors "k8s.io/apimachinery/pkg/api/errors"
-	"k8s.io/apimachinery/pkg/api/resource"
 	metav1 "k8s.io/apimachinery/pkg/apis/meta/v1"
 	"k8s.io/apimachinery/pkg/runtime"
 	"k8s.io/apimachinery/pkg/types"
@@ -84,7 +82,6 @@ type SkquadPlatformReconciler struct {
 // level-triggered: every pass applies everything the dependency order
 // allows, records what is ready, and requeues until the whole platform
 // converges. It never blocks waiting for a component.
-// Reconcile drives the platform towards its spec, one phase at a time.
 //
 // It wraps reconcilePhases only to absorb write conflicts. Every phase
 // reads an object and writes it back, and during an install those objects
@@ -153,7 +150,7 @@ func (r *SkquadPlatformReconciler) reconcilePhases(ctx context.Context, req ctrl
 		}
 	}
 
-	status := newStatusBuilder()
+	status := &statusBuilder{}
 
 	// Phase Database. The api-server and llm-gateway both run migrations
 	// during construction and exit when the database is unreachable, so
@@ -178,8 +175,7 @@ func (r *SkquadPlatformReconciler) reconcilePhases(ctx context.Context, req ctrl
 	status.add(ComponentPostgres, dbReady)
 
 	if !dbReady {
-		log.Info("waiting for database", "phase", platformv1alpha1.PhaseDatabase)
-		return r.finish(ctx, &platform, status, platformv1alpha1.PhaseDatabase)
+		return r.waitAt(ctx, &platform, status, platformv1alpha1.PhaseDatabase)
 	}
 
 	// Phase ControlPlane. The gateway and the api-server both depend only
@@ -209,8 +205,7 @@ func (r *SkquadPlatformReconciler) reconcilePhases(ctx context.Context, req ctrl
 	status.add(ComponentApiServer, apiReady)
 
 	if !gatewayReady || !apiReady {
-		log.Info("waiting for control plane", "phase", platformv1alpha1.PhaseControl)
-		return r.finish(ctx, &platform, status, platformv1alpha1.PhaseControl)
+		return r.waitAt(ctx, &platform, status, platformv1alpha1.PhaseControl)
 	}
 
 	// Phase ToolPlane. The gateway's readiness is a fail-closed launch
@@ -226,8 +221,7 @@ func (r *SkquadPlatformReconciler) reconcilePhases(ctx context.Context, req ctrl
 	status.add(ComponentToolGateway, toolReady)
 
 	if !toolReady || !canaryReady {
-		log.Info("waiting for tool plane", "phase", platformv1alpha1.PhaseToolPlane)
-		return r.finish(ctx, &platform, status, platformv1alpha1.PhaseToolPlane)
+		return r.waitAt(ctx, &platform, status, platformv1alpha1.PhaseToolPlane)
 	}
 
 	// Phase Interface. The console and the embedder are both optional, and
@@ -238,8 +232,7 @@ func (r *SkquadPlatformReconciler) reconcilePhases(ctx context.Context, req ctrl
 		return ctrl.Result{}, fmt.Errorf("interface phase: %w", err)
 	}
 	if !interfaceReady {
-		log.Info("waiting for interface", "phase", platformv1alpha1.PhaseInterface)
-		return r.finish(ctx, &platform, status, platformv1alpha1.PhaseInterface)
+		return r.waitAt(ctx, &platform, status, platformv1alpha1.PhaseInterface)
 	}
 
 	// Phase Extras. The skquad operator goes last because nothing else
@@ -252,8 +245,7 @@ func (r *SkquadPlatformReconciler) reconcilePhases(ctx context.Context, req ctrl
 	status.add(ComponentOperator, operatorReady)
 
 	if !operatorReady {
-		log.Info("waiting for extras", "phase", platformv1alpha1.PhaseExtras)
-		return r.finish(ctx, &platform, status, platformv1alpha1.PhaseExtras)
+		return r.waitAt(ctx, &platform, status, platformv1alpha1.PhaseExtras)
 	}
 
 	return r.finish(ctx, &platform, status, platformv1alpha1.PhaseReady)
@@ -355,6 +347,19 @@ func (r *SkquadPlatformReconciler) finish(
 	return ctrl.Result{RequeueAfter: requeueWhilePending}, nil
 }
 
+// waitAt records how far the platform got and asks to be called again.
+// Naming the phase once stops the logged phase and the recorded one
+// drifting apart, which repeating it at every call site invites.
+func (r *SkquadPlatformReconciler) waitAt(
+	ctx context.Context,
+	p *platformv1alpha1.SkquadPlatform,
+	status *statusBuilder,
+	phase string,
+) (ctrl.Result, error) {
+	logf.FromContext(ctx).Info("waiting for phase to converge", "phase", phase)
+	return r.finish(ctx, p, status, phase)
+}
+
 // degraded records a state the operator will not reconcile its way out of
 // and stops requeuing. Something has to change in the cluster first, and
 // retrying on a timer would only bury the message in repeated logs.
@@ -391,8 +396,6 @@ type statusBuilder struct {
 	ready      int
 }
 
-func newStatusBuilder() *statusBuilder { return &statusBuilder{} }
-
 func (s *statusBuilder) add(name string, ready bool) {
 	if ready {
 		s.ready++
@@ -426,10 +429,6 @@ func setCondition(conditions *[]metav1.Condition, next metav1.Condition) {
 
 func ptrTo[T any](v T) *T { return &v }
 
-func intstrFromInt(i int32) intstr.IntOrString {
-	return intstr.FromInt32(i)
-}
-
 func replicasOr(replicas *int32, fallback int32) *int32 {
 	if replicas == nil {
 		return ptrTo(fallback)
@@ -437,39 +436,17 @@ func replicasOr(replicas *int32, fallback int32) *int32 {
 	return replicas
 }
 
-func orDefault(value, fallback string) string {
-	if value == "" {
-		return fallback
-	}
-	return value
-}
-
-func orDefaultInt32(value, fallback int32) int32 {
-	if value == 0 {
-		return fallback
-	}
-	return value
-}
-
-func joinCIDRs(cidrs []string) string {
-	return strings.Join(cidrs, ",")
-}
-
-// httpProbe hits a path on the container's named http port. Probing by name
-// keeps the probe correct if the port number ever moves.
-func httpProbe(path string) corev1.ProbeHandler {
+// httpProbe hits a path on a named container port. Probing by name rather
+// than number keeps the probe correct if the port ever moves.
+func httpProbe(path, port string) corev1.ProbeHandler {
 	return corev1.ProbeHandler{
 		HTTPGet: &corev1.HTTPGetAction{
 			Path: path,
-			Port: intstr.FromString("http"),
+			Port: intstr.FromString(port),
 		},
 	}
 }
 
-// deploymentReady reports whether the Deployment is serving the spec we
-// just applied, not an older one: ObservedGeneration rules out status left
-// over from before the update, and UpdatedReplicas rules out a rollout that
-// has not started.
 // deploymentReadyByKey reads a Deployment and says whether it is ready.
 //
 // A reconcile writes the Deployment through the API server and then reads
@@ -503,6 +480,10 @@ func statefulSetReadyByKey(ctx context.Context, c client.Client, key types.Names
 	return live.Status.ReadyReplicas >= 1, nil
 }
 
+// deploymentReady reports whether the Deployment is serving the spec just
+// applied rather than an older one: ObservedGeneration rules out status
+// left over from before the update, and UpdatedReplicas rules out a
+// rollout that has not started.
 func deploymentReady(d *appsv1.Deployment) bool {
 	if d.Status.ObservedGeneration < d.Generation {
 		return false
@@ -514,22 +495,20 @@ func deploymentReady(d *appsv1.Deployment) bool {
 	return d.Status.UpdatedReplicas >= want && d.Status.ReadyReplicas >= want
 }
 
-// httpProbeOn hits a path on a named port other than "http".
-func httpProbeOn(path, port string) corev1.ProbeHandler {
-	return corev1.ProbeHandler{
-		HTTPGet: &corev1.HTTPGetAction{Path: path, Port: intstr.FromString(port)},
+// ensureServiceAccount creates the ServiceAccount a component runs as. Every
+// component that needs one needs exactly this, so a new component gets its
+// identity by calling this rather than by copying a block.
+func (r *SkquadPlatformReconciler) ensureServiceAccount(
+	ctx context.Context, p *platformv1alpha1.SkquadPlatform, name, component string,
+) error {
+	sa := &corev1.ServiceAccount{
+		ObjectMeta: metav1.ObjectMeta{Name: name, Namespace: p.Namespace},
 	}
-}
-
-func resourceQuantity(s string) resource.Quantity {
-	return resource.MustParse(s)
-}
-
-func keyOr(key, fallback string) string {
-	if key == "" {
-		return fallback
-	}
-	return key
+	_, err := controllerutil.CreateOrUpdate(ctx, r.Client, sa, func() error {
+		sa.Labels = labelsFor(p, component)
+		return controllerutil.SetControllerReference(p, sa, r.Scheme)
+	})
+	return err
 }
 
 // optionalSecretEnv reads a key that may not exist. The pod still starts

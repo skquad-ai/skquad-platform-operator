@@ -314,19 +314,19 @@ func (r *SkquadPlatformReconciler) ensureLlmGatewayDeployment(
 			// tolerate. The startup probe is what buys that time; without it
 			// the pod is killed mid-migration and never converges.
 			StartupProbe: &corev1.Probe{
-				ProbeHandler:     httpProbe("/health/liveliness"),
+				ProbeHandler:     httpProbe("/health/liveliness", "http"),
 				FailureThreshold: 60,
 				PeriodSeconds:    10,
 				TimeoutSeconds:   2,
 			},
 			LivenessProbe: &corev1.Probe{
-				ProbeHandler:     httpProbe("/health/liveliness"),
+				ProbeHandler:     httpProbe("/health/liveliness", "http"),
 				FailureThreshold: 3,
 				PeriodSeconds:    10,
 				TimeoutSeconds:   2,
 			},
 			ReadinessProbe: &corev1.Probe{
-				ProbeHandler:     httpProbe("/health/readiness"),
+				ProbeHandler:     httpProbe("/health/readiness", "http"),
 				FailureThreshold: 3,
 				PeriodSeconds:    10,
 				TimeoutSeconds:   2,

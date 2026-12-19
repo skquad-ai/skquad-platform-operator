@@ -17,6 +17,7 @@ limitations under the License.
 package controller
 
 import (
+	"cmp"
 	"context"
 	"fmt"
 	"strconv"
@@ -67,17 +68,7 @@ func (r *SkquadPlatformReconciler) reconcileApiServer(
 func (r *SkquadPlatformReconciler) ensureApiServerServiceAccount(
 	ctx context.Context, p *platformv1alpha1.SkquadPlatform,
 ) error {
-	sa := &corev1.ServiceAccount{
-		ObjectMeta: metav1.ObjectMeta{
-			Name:      apiServerName(p),
-			Namespace: p.Namespace,
-		},
-	}
-	_, err := controllerutil.CreateOrUpdate(ctx, r.Client, sa, func() error {
-		sa.Labels = labelsFor(p, ComponentApiServer)
-		return controllerutil.SetControllerReference(p, sa, r.Scheme)
-	})
-	return err
+	return r.ensureServiceAccount(ctx, p, apiServerName(p), ComponentApiServer)
 }
 
 // ensureApiServerRBAC grants the control plane what it needs inside its own
@@ -246,11 +237,11 @@ func (r *SkquadPlatformReconciler) ensureBreakGlassConfig(
 		cm.Labels = labelsFor(p, ComponentApiServer)
 		cm.Data = map[string]string{
 			"SKQUAD_BREAKGLASS_ENABLED":       strconv.FormatBool(bg.Enabled),
-			"SKQUAD_BREAKGLASS_USERNAME":      orDefault(bg.Username, "breakglass"),
-			"SKQUAD_BREAKGLASS_TOKEN_TTL":     orDefault(bg.TokenTTL, "60m"),
-			"SKQUAD_BREAKGLASS_MAX_ATTEMPTS":  strconv.Itoa(int(orDefaultInt32(bg.MaxAttempts, 5))),
-			"SKQUAD_BREAKGLASS_WINDOW":        orDefault(bg.Window, "15m"),
-			"SKQUAD_BREAKGLASS_ALLOWED_CIDRS": joinCIDRs(bg.AllowedCIDRs),
+			"SKQUAD_BREAKGLASS_USERNAME":      cmp.Or(bg.Username, "breakglass"),
+			"SKQUAD_BREAKGLASS_TOKEN_TTL":     cmp.Or(bg.TokenTTL, "60m"),
+			"SKQUAD_BREAKGLASS_MAX_ATTEMPTS":  strconv.Itoa(int(cmp.Or(bg.MaxAttempts, 5))),
+			"SKQUAD_BREAKGLASS_WINDOW":        cmp.Or(bg.Window, "15m"),
+			"SKQUAD_BREAKGLASS_ALLOWED_CIDRS": strings.Join(bg.AllowedCIDRs, ","),
 		}
 		return controllerutil.SetControllerReference(p, cm, r.Scheme)
 	})
@@ -338,12 +329,12 @@ func (r *SkquadPlatformReconciler) ensureApiServerDeployment(
 			Env:       r.apiServerEnv(p),
 			Resources: spec.Resources,
 			LivenessProbe: &corev1.Probe{
-				ProbeHandler:        httpProbe("/healthz"),
+				ProbeHandler:        httpProbe("/healthz", "http"),
 				InitialDelaySeconds: 10,
 				PeriodSeconds:       10,
 			},
 			ReadinessProbe: &corev1.Probe{
-				ProbeHandler:  httpProbe("/healthz"),
+				ProbeHandler:  httpProbe("/healthz", "http"),
 				PeriodSeconds: 5,
 			},
 		}}

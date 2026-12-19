@@ -29,6 +29,7 @@ import (
 	"k8s.io/apimachinery/pkg/api/resource"
 	metav1 "k8s.io/apimachinery/pkg/apis/meta/v1"
 	"k8s.io/apimachinery/pkg/types"
+	"k8s.io/apimachinery/pkg/util/intstr"
 	ctrl "sigs.k8s.io/controller-runtime"
 	"sigs.k8s.io/controller-runtime/pkg/client"
 	"sigs.k8s.io/controller-runtime/pkg/controller/controllerutil"
@@ -218,7 +219,7 @@ func (r *SkquadPlatformReconciler) ensurePostgresService(
 		svc.Spec.Ports = []corev1.ServicePort{{
 			Name:       "postgres",
 			Port:       postgresPort,
-			TargetPort: intstrFromInt(postgresPort),
+			TargetPort: intstr.FromInt32(postgresPort),
 			Protocol:   corev1.ProtocolTCP,
 		}}
 		return controllerutil.SetControllerReference(p, svc, r.Scheme)
@@ -324,7 +325,7 @@ func databaseSecretRef(p *platformv1alpha1.SkquadPlatform) (name, key string) {
 	return postgresSecretName(p), "url"
 }
 
-// externalDatabaseReachable only checks that the referenced Secret and key
+// externalDatabaseReady only checks that the referenced Secret and key
 // exist. Dialling the database is the api-server's job, and it fails loudly
 // enough on its own.
 func (r *SkquadPlatformReconciler) externalDatabaseReady(

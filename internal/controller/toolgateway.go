@@ -87,14 +87,7 @@ func (r *SkquadPlatformReconciler) reconcileToolPlane(
 func (r *SkquadPlatformReconciler) ensureToolGatewayServiceAccount(
 	ctx context.Context, p *platformv1alpha1.SkquadPlatform,
 ) error {
-	sa := &corev1.ServiceAccount{
-		ObjectMeta: metav1.ObjectMeta{Name: toolGatewayName(p), Namespace: p.Namespace},
-	}
-	_, err := controllerutil.CreateOrUpdate(ctx, r.Client, sa, func() error {
-		sa.Labels = labelsFor(p, ComponentToolGateway)
-		return controllerutil.SetControllerReference(p, sa, r.Scheme)
-	})
-	return err
+	return r.ensureServiceAccount(ctx, p, toolGatewayName(p), ComponentToolGateway)
 }
 
 // toolGatewayTokenRef is where the shared internal token lives.
@@ -340,7 +333,7 @@ func (r *SkquadPlatformReconciler) ensureToolGatewayDeployment(
 			},
 			Resources: spec.Resources,
 			LivenessProbe: &corev1.Probe{
-				ProbeHandler:     httpProbe("/healthz"),
+				ProbeHandler:     httpProbe("/healthz", "http"),
 				PeriodSeconds:    15,
 				TimeoutSeconds:   3,
 				FailureThreshold: 3,
@@ -350,7 +343,7 @@ func (r *SkquadPlatformReconciler) ensureToolGatewayDeployment(
 			// traffic until then, so this Deployment reporting Ready is
 			// what "the canary passed" means.
 			ReadinessProbe: &corev1.Probe{
-				ProbeHandler:     httpProbe("/readyz"),
+				ProbeHandler:     httpProbe("/readyz", "http"),
 				PeriodSeconds:    5,
 				TimeoutSeconds:   3,
 				FailureThreshold: 2,

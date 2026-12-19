@@ -2,6 +2,8 @@ module github.com/skquad-ai/skquad-platform-operator
 
 go 1.27.0
 
+toolchain go1.27.5
+
 require (
 	github.com/onsi/ginkgo/v2 v2.22.0
 	github.com/onsi/gomega v1.36.1

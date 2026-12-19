@@ -37,6 +37,21 @@ want="$(printf '%s' "$directive" | cut -d. -f1,2)"
 
 echo "go.mod requires Go $directive, so pinned images should be golang:$want"
 
+# The go directive is a floor, not a build version: setup-go's
+# go-version-file resolves it literally, so without a toolchain line CI
+# builds on the oldest patch of the minor and inherits every standard
+# library CVE fixed since. The toolchain line is what setup-go uses when
+# it is there, so it has to exist and be on the same minor.
+toolchain="$(awk '/^toolchain go[0-9]/ { sub(/^go/, "", $2); print $2; exit }' go.mod)"
+if [ -z "$toolchain" ]; then
+  bad "go.mod has no toolchain directive" \
+    "CI would build on Go $want.0, the oldest patch of the minor" \
+    "run: go mod edit -toolchain=goX.Y.Z"
+elif [ "$(printf '%s' "$toolchain" | cut -d. -f1,2)" != "$want" ]; then
+  bad "go.mod toolchain is on a different minor" \
+    "toolchain go$toolchain" "expected go$want.x"
+fi
+
 dockerfile_tag="$(awk -F'golang:' '/^FROM golang:/ { split($2, a, " "); print a[1]; exit }' Dockerfile)"
 if [ "$dockerfile_tag" != "$want" ]; then
   bad "Dockerfile" "FROM golang:$dockerfile_tag" "expected golang:$want"

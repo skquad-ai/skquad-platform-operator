@@ -337,7 +337,3 @@ type SkquadPlatformList struct {
 	metav1.ListMeta `json:"metadata,omitempty"`
 	Items           []SkquadPlatform `json:"items"`
 }
-
-func init() {
-	SchemeBuilder.Register(&SkquadPlatform{}, &SkquadPlatformList{})
-}

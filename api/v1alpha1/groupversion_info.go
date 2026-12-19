@@ -20,8 +20,9 @@ limitations under the License.
 package v1alpha1
 
 import (
+	metav1 "k8s.io/apimachinery/pkg/apis/meta/v1"
+	"k8s.io/apimachinery/pkg/runtime"
 	"k8s.io/apimachinery/pkg/runtime/schema"
-	"sigs.k8s.io/controller-runtime/pkg/scheme"
 )
 
 var (
@@ -29,8 +30,24 @@ var (
 	GroupVersion = schema.GroupVersion{Group: "platform.skquad.ai", Version: "v1alpha1"}
 
 	// SchemeBuilder is used to add go types to the GroupVersionKind scheme.
-	SchemeBuilder = &scheme.Builder{GroupVersion: GroupVersion}
+	//
+	// It is apimachinery's builder, not controller-runtime's scheme.Builder:
+	// that helper is deprecated because it makes an api package import
+	// controller-runtime, and an api package should be cheap to import.
+	SchemeBuilder = runtime.NewSchemeBuilder(addKnownTypes)
 
 	// AddToScheme adds the types in this group-version to the given scheme.
 	AddToScheme = SchemeBuilder.AddToScheme
 )
+
+// addKnownTypes registers every kind in this group-version, and the meta
+// types (ListOptions, WatchEvent and so on) that clients need alongside
+// them. scheme.Builder did the second half implicitly.
+func addKnownTypes(s *runtime.Scheme) error {
+	s.AddKnownTypes(GroupVersion,
+		&SkquadPlatform{},
+		&SkquadPlatformList{},
+	)
+	metav1.AddToGroupVersion(s, GroupVersion)
+	return nil
+}

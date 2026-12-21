@@ -23,6 +23,8 @@ import (
 	. "github.com/onsi/gomega"
 	corev1 "k8s.io/api/core/v1"
 	metav1 "k8s.io/apimachinery/pkg/apis/meta/v1"
+	"k8s.io/apimachinery/pkg/apis/meta/v1/unstructured"
+	"sigs.k8s.io/controller-runtime/pkg/client"
 
 	platformv1alpha1 "github.com/skquad-ai/skquad-platform-operator/api/v1alpha1"
 )
@@ -49,11 +51,19 @@ var _ = Describe("Auth mode", func() {
 		return p
 	}
 
+	tokenPlatform := func(name string) *platformv1alpha1.SkquadPlatform {
+		p := validPlatform(name)
+		p.Spec.AuthMode = "token"
+		p.Spec.OIDC = nil
+		return p
+	}
+
 	Describe("what the API will accept", func() {
 		AfterEach(func() {
 			// Specs here create at most one platform and some are meant to
 			// fail; clean up whatever landed.
-			for _, n := range []string{"auth-dev-ok", "auth-dev-bare", "auth-dev-remote", "auth-oidc-dev"} {
+			for _, n := range []string{"auth-dev-ok", "auth-dev-bare", "auth-dev-remote", "auth-oidc-dev",
+				"auth-token-bare", "auth-token-default", "auth-oidc-token"} {
 				p := &platformv1alpha1.SkquadPlatform{
 					ObjectMeta: metav1.ObjectMeta{Name: n, Namespace: "default"},
 				}
@@ -95,6 +105,39 @@ var _ = Describe("Auth mode", func() {
 			p := validPlatform("auth-dev-bare")
 			p.Spec.OIDC = nil
 			// Guarding the new mode must not have loosened the old one.
+			Expect(k8sClient.Create(ctx, p)).NotTo(Succeed())
+		})
+
+		It("accepts token mode with no auth configuration at all", func() {
+			// The whole point of the mode: a cluster with no identity
+			// provider gets a platform that still requires a sign-in.
+			Expect(k8sClient.Create(ctx, tokenPlatform("auth-token-bare"))).To(Succeed())
+		})
+
+		It("defaults a platform that names no auth mode to token", func() {
+			// The Go struct cannot leave authMode out (it is not omitempty),
+			// so write the YAML a person would: no authMode key at all.
+			u := &unstructured.Unstructured{Object: map[string]any{
+				"apiVersion": "platform.skquad.ai/v1alpha1",
+				"kind":       "SkquadPlatform",
+				"metadata":   map[string]any{"name": "auth-token-default", "namespace": "default"},
+				"spec": map[string]any{
+					"version":  "0.2",
+					"database": map[string]any{"mode": "Bundled"},
+				},
+			}}
+			Expect(k8sClient.Create(ctx, u)).To(Succeed())
+
+			var stored platformv1alpha1.SkquadPlatform
+			Expect(k8sClient.Get(ctx,
+				client.ObjectKey{Name: "auth-token-default", Namespace: "default"}, &stored)).To(Succeed())
+			// The default must be the mode with a sign-in, never dev.
+			Expect(stored.Spec.AuthMode).To(Equal("token"))
+		})
+
+		It("refuses tokenAuth alongside oidc, so the settings cannot disagree", func() {
+			p := validPlatform("auth-oidc-token")
+			p.Spec.TokenAuth = &platformv1alpha1.TokenAuthSpec{Audience: "other"}
 			Expect(k8sClient.Create(ctx, p)).NotTo(Succeed())
 		})
 	})
@@ -146,6 +189,51 @@ var _ = Describe("Auth mode", func() {
 			value, ok := envValue(r().apiServerEnv(p), "SKQUAD_DEV_AUTH_ALLOW_REMOTE")
 			Expect(ok).To(BeTrue())
 			Expect(value).To(Equal("true"))
+		})
+
+		It("renders the audience and allow list in token mode", func() {
+			p := tokenPlatform("auth-env-token")
+			env := r().apiServerEnv(p)
+
+			mode, _ := envValue(env, "SKQUAD_AUTH_MODE")
+			Expect(mode).To(Equal("token"))
+
+			audience, ok := envValue(env, "SKQUAD_TOKEN_AUTH_AUDIENCE")
+			Expect(ok).To(BeTrue())
+			Expect(audience).To(Equal("skquad-console"))
+
+			admins, ok := envValue(env, "SKQUAD_TOKEN_AUTH_ADMINS")
+			Expect(ok).To(BeTrue())
+			Expect(admins).To(Equal("system:serviceaccount:default:auth-env-token-admin"))
+
+			// Settings of the other modes must not leak into this one.
+			_, ok = envValue(env, "SKQUAD_OIDC_ISSUER")
+			Expect(ok).To(BeFalse())
+			_, ok = envValue(env, "SKQUAD_DEV_AUTH_ALLOW_REMOTE")
+			Expect(ok).To(BeFalse())
+		})
+
+		It("widens the allow list with additionalAdmins, never replacing the admin", func() {
+			p := tokenPlatform("auth-env-token")
+			p.Spec.TokenAuth = &platformv1alpha1.TokenAuthSpec{
+				Audience:         "my-console",
+				AdditionalAdmins: []string{"system:serviceaccount:ops:oncall"},
+			}
+			env := r().apiServerEnv(p)
+
+			audience, _ := envValue(env, "SKQUAD_TOKEN_AUTH_AUDIENCE")
+			Expect(audience).To(Equal("my-console"))
+			admins, _ := envValue(env, "SKQUAD_TOKEN_AUTH_ADMINS")
+			Expect(admins).To(Equal(
+				"system:serviceaccount:default:auth-env-token-admin,system:serviceaccount:ops:oncall"))
+		})
+
+		It("renders no token settings in oidc mode", func() {
+			env := r().apiServerEnv(validPlatform("auth-env-oidc"))
+			_, ok := envValue(env, "SKQUAD_TOKEN_AUTH_AUDIENCE")
+			Expect(ok).To(BeFalse())
+			_, ok = envValue(env, "SKQUAD_TOKEN_AUTH_ADMINS")
+			Expect(ok).To(BeFalse())
 		})
 
 		It("never renders the dev switch in oidc mode even if devAuth is set", func() {

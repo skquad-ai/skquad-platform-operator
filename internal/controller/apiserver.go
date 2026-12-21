@@ -56,6 +56,9 @@ func (r *SkquadPlatformReconciler) reconcileApiServer(
 	if err := r.ensureApiServerTokenReviewRBAC(ctx, p); err != nil {
 		return false, err
 	}
+	if err := r.ensureTokenAdminServiceAccount(ctx, p); err != nil {
+		return false, err
+	}
 	if err := r.ensureBreakGlassConfig(ctx, p); err != nil {
 		return false, err
 	}
@@ -213,6 +216,45 @@ func (r *SkquadPlatformReconciler) ensureApiServerTokenReviewRBAC(
 		return nil
 	})
 	return err
+}
+
+// ensureTokenAdminServiceAccount creates the admin ServiceAccount token
+// mode signs people in as, and takes it away again in any other mode:
+// reconciliation is level-triggered, so an auth mode switched off has to
+// mean the account is gone, not left over as a working sign-in.
+func (r *SkquadPlatformReconciler) ensureTokenAdminServiceAccount(
+	ctx context.Context, p *platformv1alpha1.SkquadPlatform,
+) error {
+	sa := &corev1.ServiceAccount{
+		ObjectMeta: metav1.ObjectMeta{Name: tokenAdminName(p), Namespace: p.Namespace},
+	}
+	if p.Spec.AuthMode != platformv1alpha1.AuthModeToken {
+		return client.IgnoreNotFound(r.Delete(ctx, sa))
+	}
+	_, err := controllerutil.CreateOrUpdate(ctx, r.Client, sa, func() error {
+		sa.Labels = labelsFor(p, ComponentApiServer)
+		// Its tokens are minted by hand with `kubectl create token`; no pod
+		// ever runs as it, so nothing should ever mount one automatically.
+		sa.AutomountServiceAccountToken = ptrTo(false)
+		return controllerutil.SetControllerReference(p, sa, r.Scheme)
+	})
+	return err
+}
+
+// tokenAudience is the audience a console sign-in token must carry. The
+// fallback mirrors the CRD default, for stored objects that predate it.
+func tokenAudience(p *platformv1alpha1.SkquadPlatform) string {
+	if p.Spec.TokenAuth != nil && p.Spec.TokenAuth.Audience != "" {
+		return p.Spec.TokenAuth.Audience
+	}
+	return "skquad-console"
+}
+
+// tokenSignInCommand is the command that mints a sign-in token. The console
+// shows it on its sign-in screen, so it has to be pasteable as written.
+func tokenSignInCommand(p *platformv1alpha1.SkquadPlatform) string {
+	return fmt.Sprintf("kubectl -n %s create token %s --audience=%s --duration=8h",
+		p.Namespace, tokenAdminName(p), tokenAudience(p))
 }
 
 // ensureBreakGlassConfig writes the emergency-login toggles. The on/off
@@ -403,6 +445,17 @@ func (r *SkquadPlatformReconciler) apiServerEnv(p *platformv1alpha1.SkquadPlatfo
 				})
 			}
 		}
+	case platformv1alpha1.AuthModeToken:
+		// The allow list always admits the operator-made admin account;
+		// additionalAdmins only ever widens it.
+		admins := []string{tokenAdminUsername(p)}
+		if p.Spec.TokenAuth != nil {
+			admins = append(admins, p.Spec.TokenAuth.AdditionalAdmins...)
+		}
+		env = append(env,
+			corev1.EnvVar{Name: "SKQUAD_TOKEN_AUTH_AUDIENCE", Value: tokenAudience(p)},
+			corev1.EnvVar{Name: "SKQUAD_TOKEN_AUTH_ADMINS", Value: strings.Join(admins, ",")},
+		)
 	case platformv1alpha1.AuthModeDev:
 		// Absent means loopback only, which inside a cluster means
 		// `kubectl port-forward`. Rendering it false would read the same

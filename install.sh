@@ -5,17 +5,18 @@
 #   curl -fsSL https://raw.githubusercontent.com/skquad-ai/skquad-platform-operator/main/install.sh | bash
 #
 # This installs the operator and a SkquadPlatform resource; the operator
-# builds the platform from there. The default is dev mode, which has no
-# authentication at all -- see the warning below.
+# builds the platform from there. The default is token mode: you sign in to
+# the console with a Kubernetes token the script shows how to mint, and
+# nothing is reachable without one.
 #
 # Configure with environment variables or flags:
 #
 #   SKQUAD_NAMESPACE      where the platform runs          (default: skquad)
 #   SKQUAD_VERSION        platform image tag               (default: latest)
 #   SKQUAD_REGISTRY       image registry                   (default: upstream)
-#   SKQUAD_PROFILE        minimal | standard | complete    (default: standard)
+#   SKQUAD_PROFILE        minimal | standard               (default: standard)
 #   SKQUAD_EMBEDDER       on | off | auto                  (default: auto)
-#   SKQUAD_AUTH_MODE      dev | oidc                       (default: dev)
+#   SKQUAD_AUTH_MODE      token | oidc | dev               (default: token)
 #   SKQUAD_OIDC_ISSUER    issuer URL                       (oidc mode)
 #   SKQUAD_OIDC_AUDIENCE  client/audience                  (oidc mode)
 #   SKQUAD_OIDC_ADMIN_GROUPS  comma-separated group claims (oidc mode)
@@ -36,7 +37,7 @@ VERSION="${SKQUAD_VERSION:-latest}"
 REGISTRY="${SKQUAD_REGISTRY:-}"
 PROFILE="${SKQUAD_PROFILE:-standard}"
 EMBEDDER="${SKQUAD_EMBEDDER:-auto}"
-AUTH_MODE="${SKQUAD_AUTH_MODE:-dev}"
+AUTH_MODE="${SKQUAD_AUTH_MODE:-token}"
 OIDC_ISSUER="${SKQUAD_OIDC_ISSUER:-}"
 OIDC_AUDIENCE="${SKQUAD_OIDC_AUDIENCE:-}"
 OIDC_ADMIN_GROUPS="${SKQUAD_OIDC_ADMIN_GROUPS:-}"
@@ -99,9 +100,31 @@ say "  context: ${bold}${CONTEXT}${off}"
 say "  server:  ${dim}${SERVER}${off}"
 
 case "$AUTH_MODE" in
-  dev|oidc) ;;
-  *) die "SKQUAD_AUTH_MODE must be 'dev' or 'oidc', got '$AUTH_MODE'" ;;
+  token|oidc|dev) ;;
+  *) die "SKQUAD_AUTH_MODE must be 'token', 'oidc' or 'dev', got '$AUTH_MODE'" ;;
 esac
+
+case "$PROFILE" in
+  minimal|standard) ;;
+  *) die "SKQUAD_PROFILE must be 'minimal' or 'standard', got '$PROFILE'" ;;
+esac
+
+# Token mode landed upstream in 0.2.715; an older api-server image refuses
+# to start on it. Only a plain x.y.z pin can be checked here; anything else
+# (latest, a digest, a local tag) is the operator's problem to report.
+if [ "$AUTH_MODE" = "token" ]; then
+  case "$VERSION" in
+    [0-9]*.[0-9]*.[0-9]*)
+      IFS=. read -r v_major v_minor v_patch <<EOF
+$VERSION
+EOF
+      if [ "$v_major" -eq 0 ] 2>/dev/null &&
+         { [ "$v_minor" -lt 2 ] || { [ "$v_minor" -eq 2 ] && [ "$v_patch" -lt 715 ]; }; } 2>/dev/null; then
+        die "token mode needs skquad 0.2.715 or later, got '$VERSION'; pick a newer --version or another --auth-mode"
+      fi
+      ;;
+  esac
+fi
 
 if [ "$AUTH_MODE" = "oidc" ]; then
   [ -n "$OIDC_ISSUER" ]   || die "oidc mode needs SKQUAD_OIDC_ISSUER"
@@ -117,7 +140,7 @@ if [ "$AUTH_MODE" = "dev" ]; then
   warn "  ${bold}dev mode has no authentication.${off}${yellow}"
   warn "  Every caller that can reach the API is a platform admin, with no login."
   warn "  It is for trying skquad on a local cluster. Do not expose it."
-  warn "  For a real deployment use --auth-mode oidc."
+  warn "  Token mode (the default) still signs you in; oidc is for deployments."
   warn ""
 fi
 
@@ -204,6 +227,8 @@ spec:
   authMode: ${AUTH_MODE}
 YAML
   [ -n "$REGISTRY" ] && printf '  registry: %s\n' "$REGISTRY"
+  # Token mode needs nothing more: the operator creates the admin
+  # ServiceAccount and the defaults do the rest.
   if [ "$AUTH_MODE" = "dev" ]; then
     # Spelled out rather than defaulted: the CRD refuses dev mode without
     # it, so no CR can end up without authentication by omission.
@@ -212,7 +237,7 @@ YAML
     acknowledgeInsecure: true
     allowRemote: true
 YAML
-  else
+  elif [ "$AUTH_MODE" = "oidc" ]; then
     printf '  oidc:\n    issuer: %s\n    audience: %s\n' "$OIDC_ISSUER" "$OIDC_AUDIENCE"
     printf '    adminGroups:\n'
     printf '%s' "$OIDC_ADMIN_GROUPS" | tr ',' '\n' | while read -r g; do
@@ -287,9 +312,14 @@ step "skquad is ready"
 kubectl -n "$NAMESPACE" get skquadplatform "$PLATFORM_NAME"
 say ""
 say "  Open the console:"
-say "    ${bold}kubectl -n ${NAMESPACE} port-forward svc/skquad-web 8080:80${off}"
+say "    ${bold}kubectl -n ${NAMESPACE} port-forward svc/${PLATFORM_NAME}-web 8080:80${off}"
 say "    then visit http://localhost:8080"
 say ""
+if [ "$AUTH_MODE" = "token" ]; then
+  say "  Sign in with a Kubernetes token (the sign-in screen shows this too):"
+  say "    ${bold}kubectl -n ${NAMESPACE} create token ${PLATFORM_NAME}-admin --audience=skquad-console --duration=8h${off}"
+  say ""
+fi
 say "  Remove it again:"
 say "    kubectl -n ${NAMESPACE} delete skquadplatform ${PLATFORM_NAME}"
 say ""

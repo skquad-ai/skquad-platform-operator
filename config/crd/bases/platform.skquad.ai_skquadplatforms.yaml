@@ -61,16 +61,18 @@ spec:
             description: SkquadPlatformSpec defines the desired state of SkquadPlatform.
             properties:
               authMode:
-                default: oidc
+                default: token
                 description: |-
                   AuthMode for the control plane. "oidc" validates bearer tokens from
-                  the configured issuer and is the only mode to deploy. "dev" turns
-                  authentication off entirely and is reachable only by also writing
-                  devAuth.acknowledgeInsecure, because OIDC discovery resolves over
-                  the network and a cluster with no issuer cannot start the control
-                  plane at all.
+                  the configured issuer and is the mode for a deployment with an
+                  identity provider. "token" (the default) signs people in with a
+                  Kubernetes ServiceAccount token minted by `kubectl create token`: no
+                  identity provider needed, and needs upstream 0.2.715 or later. "dev"
+                  turns authentication off entirely and is reachable only by also
+                  writing devAuth.acknowledgeInsecure.
                 enum:
                 - oidc
+                - token
                 - dev
                 type: string
               breakGlass:
@@ -1637,17 +1639,36 @@ spec:
                 default: standard
                 description: |-
                   Profile selects the component set. minimal is the control plane and
-                  its gateways; standard adds the console and embedder; complete adds
-                  the browser, terminal and egress components.
+                  its gateways; standard adds the console and embedder. The browser,
+                  terminal and egress components are in no profile: each is turned on
+                  by its own components switch when it is wanted.
                 enum:
                 - minimal
                 - standard
-                - complete
                 type: string
               registry:
                 default: ghcr.io/skquad-ai
                 description: Registry holding the component images.
                 type: string
+              tokenAuth:
+                description: |-
+                  TokenAuth is only read when AuthMode is token. Token mode works with
+                  this left out entirely.
+                properties:
+                  additionalAdmins:
+                    description: |-
+                      AdditionalAdmins are further ServiceAccounts admitted as platform
+                      admin, each written in full as system:serviceaccount:<namespace>:<name>.
+                    items:
+                      type: string
+                    type: array
+                  audience:
+                    default: skquad-console
+                    description: |-
+                      Audience a sign-in token must carry
+                      (`kubectl create token --audience=...`).
+                    type: string
+                type: object
               version:
                 description: Version is the upstream skquad release this platform
                   tracks.
@@ -1666,6 +1687,8 @@ spec:
               rule: self.authMode != 'dev' || (has(self.devAuth) && self.devAuth.acknowledgeInsecure)
             - message: devAuth may only be set when authMode is dev
               rule: self.authMode == 'dev' || !has(self.devAuth)
+            - message: tokenAuth may only be set when authMode is token
+              rule: self.authMode == 'token' || !has(self.tokenAuth)
             - message: 'oidc mode needs oidc.adminGroups, or break-glass enabled:
                 with neither, every user lands as an ordinary user and nobody can
                 administer the platform'

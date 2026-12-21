@@ -48,13 +48,12 @@ const (
 
 // Profile selects which components a platform runs. Per-component Enabled
 // overrides it.
-// +kubebuilder:validation:Enum=minimal;standard;complete
+// +kubebuilder:validation:Enum=minimal;standard
 type Profile string
 
 const (
 	ProfileMinimal  Profile = "minimal"
 	ProfileStandard Profile = "standard"
-	ProfileComplete Profile = "complete"
 )
 
 // BundledDatabaseSpec sizes the Postgres this operator runs. The image is
@@ -132,8 +131,8 @@ type ComponentsSpec struct {
 }
 
 // OIDCSpec is the identity provider the control plane trusts. Required
-// whenever AuthMode is oidc, which today is always: the api-server exits at
-// startup when either value is missing.
+// whenever AuthMode is oidc: the api-server exits at startup when either
+// value is missing.
 //
 // The issuer is resolved over the network during startup (OIDC discovery),
 // so it has to be reachable from inside the cluster. An air-gapped install
@@ -194,9 +193,28 @@ type BreakGlassSpec struct {
 
 // The authentication modes the control plane accepts.
 const (
-	AuthModeOIDC = "oidc"
-	AuthModeDev  = "dev"
+	AuthModeOIDC  = "oidc"
+	AuthModeToken = "token"
+	AuthModeDev   = "dev"
 )
+
+// TokenAuthSpec tunes token mode (upstream ADR-0032). Every field has a
+// serviceable default, which is what lets a platform with no identity
+// provider be valid with no auth configuration at all: the operator creates
+// the ServiceAccount "<name>-admin" with no RBAC, and whoever may run
+// `kubectl create token` against it signs in as platform admin.
+type TokenAuthSpec struct {
+	// Audience a sign-in token must carry
+	// (`kubectl create token --audience=...`).
+	// +kubebuilder:default=skquad-console
+	// +optional
+	Audience string `json:"audience,omitempty"`
+
+	// AdditionalAdmins are further ServiceAccounts admitted as platform
+	// admin, each written in full as system:serviceaccount:<namespace>:<name>.
+	// +optional
+	AdditionalAdmins []string `json:"additionalAdmins,omitempty"`
+}
 
 // DevAuthSpec turns off authentication. It exists so a local cluster with
 // no identity provider can run the platform at all; it is not a mode to
@@ -223,6 +241,7 @@ type DevAuthSpec struct {
 // +kubebuilder:validation:XValidation:rule="self.authMode != 'oidc' || has(self.oidc)",message="oidc is required when authMode is oidc"
 // +kubebuilder:validation:XValidation:rule="self.authMode != 'dev' || (has(self.devAuth) && self.devAuth.acknowledgeInsecure)",message="authMode dev requires devAuth.acknowledgeInsecure: true, because it makes every caller a platform admin with no login"
 // +kubebuilder:validation:XValidation:rule="self.authMode == 'dev' || !has(self.devAuth)",message="devAuth may only be set when authMode is dev"
+// +kubebuilder:validation:XValidation:rule="self.authMode == 'token' || !has(self.tokenAuth)",message="tokenAuth may only be set when authMode is token"
 // +kubebuilder:validation:XValidation:rule="self.authMode != 'oidc' || (has(self.oidc) && has(self.oidc.adminGroups) && size(self.oidc.adminGroups) > 0) || (has(self.breakGlass) && self.breakGlass.enabled)",message="oidc mode needs oidc.adminGroups, or break-glass enabled: with neither, every user lands as an ordinary user and nobody can administer the platform"
 type SkquadPlatformSpec struct {
 	// Version is the upstream skquad release this platform tracks.
@@ -235,18 +254,24 @@ type SkquadPlatformSpec struct {
 	Registry string `json:"registry,omitempty"`
 
 	// AuthMode for the control plane. "oidc" validates bearer tokens from
-	// the configured issuer and is the only mode to deploy. "dev" turns
-	// authentication off entirely and is reachable only by also writing
-	// devAuth.acknowledgeInsecure, because OIDC discovery resolves over
-	// the network and a cluster with no issuer cannot start the control
-	// plane at all.
-	// +kubebuilder:validation:Enum=oidc;dev
-	// +kubebuilder:default=oidc
+	// the configured issuer and is the mode for a deployment with an
+	// identity provider. "token" (the default) signs people in with a
+	// Kubernetes ServiceAccount token minted by `kubectl create token`: no
+	// identity provider needed, and needs upstream 0.2.715 or later. "dev"
+	// turns authentication off entirely and is reachable only by also
+	// writing devAuth.acknowledgeInsecure.
+	// +kubebuilder:validation:Enum=oidc;token;dev
+	// +kubebuilder:default=token
 	AuthMode string `json:"authMode"`
 
 	// OIDC is the identity provider the control plane trusts.
 	// +optional
 	OIDC *OIDCSpec `json:"oidc,omitempty"`
+
+	// TokenAuth is only read when AuthMode is token. Token mode works with
+	// this left out entirely.
+	// +optional
+	TokenAuth *TokenAuthSpec `json:"tokenAuth,omitempty"`
 
 	// DevAuth is only read when AuthMode is dev.
 	// +optional
@@ -261,8 +286,9 @@ type SkquadPlatformSpec struct {
 	Database DatabaseSpec `json:"database"`
 
 	// Profile selects the component set. minimal is the control plane and
-	// its gateways; standard adds the console and embedder; complete adds
-	// the browser, terminal and egress components.
+	// its gateways; standard adds the console and embedder. The browser,
+	// terminal and egress components are in no profile: each is turned on
+	// by its own components switch when it is wanted.
 	// +kubebuilder:default=standard
 	// +optional
 	Profile Profile `json:"profile,omitempty"`

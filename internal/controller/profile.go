@@ -37,15 +37,7 @@ func profileOf(p *platformv1alpha1.SkquadPlatform) platformv1alpha1.Profile {
 
 // atLeastStandard reports whether the profile includes the standard set.
 func atLeastStandard(p *platformv1alpha1.SkquadPlatform) bool {
-	switch profileOf(p) {
-	case platformv1alpha1.ProfileStandard, platformv1alpha1.ProfileComplete:
-		return true
-	}
-	return false
-}
-
-func isComplete(p *platformv1alpha1.SkquadPlatform) bool {
-	return profileOf(p) == platformv1alpha1.ProfileComplete
+	return profileOf(p) == platformv1alpha1.ProfileStandard
 }
 
 // override applies a component's own switch, falling back to the profile.
@@ -64,16 +56,20 @@ func embedderEnabled(p *platformv1alpha1.SkquadPlatform) bool {
 	return override(p.Spec.Components.Embedder.Enabled, atLeastStandard(p))
 }
 
+// The quarantined services are in no profile: each needs namespaces and
+// policies of its own, so each is turned on by its own switch when it is
+// wanted, never inherited from a profile name.
+
 func browserServiceEnabled(p *platformv1alpha1.SkquadPlatform) bool {
-	return override(p.Spec.Components.BrowserService.Enabled, isComplete(p))
+	return override(p.Spec.Components.BrowserService.Enabled, false)
 }
 
 func terminalServiceEnabled(p *platformv1alpha1.SkquadPlatform) bool {
-	return override(p.Spec.Components.TerminalService.Enabled, isComplete(p))
+	return override(p.Spec.Components.TerminalService.Enabled, false)
 }
 
 func agentEgressEnabled(p *platformv1alpha1.SkquadPlatform) bool {
-	return override(p.Spec.Components.AgentEgress.Enabled, isComplete(p))
+	return override(p.Spec.Components.AgentEgress.Enabled, false)
 }
 
 // k8sMcpEnabled is off at every profile. The server acts on a cluster, and

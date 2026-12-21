@@ -155,6 +155,51 @@ var _ = Describe("Interface phase", func() {
 		Expect(errors.IsNotFound(err)).To(BeTrue())
 	})
 
+	It("wires the console for token sign-in and makes the admin account", func() {
+		p := validPlatform(name)
+		p.Spec.AuthMode = platformv1alpha1.AuthModeToken
+		p.Spec.OIDC = nil
+		driveToInterface(p)
+
+		var web appsv1.Deployment
+		Expect(k8sClient.Get(ctx, named(name+"-web"), &web)).To(Succeed())
+		env := web.Spec.Template.Spec.Containers[0].Env
+
+		// Without the forwarder nothing routes the browser's API calls on a
+		// plain port-forward, and every console page fails with "Not Found".
+		forward, ok := envValue(env, "SKQUAD_API_FORWARD")
+		Expect(ok).To(BeTrue())
+		Expect(forward).To(Equal("true"))
+
+		hint, ok := envValue(env, "SKQUAD_TOKEN_HINT")
+		Expect(ok).To(BeTrue())
+		Expect(hint).To(Equal(
+			"kubectl -n default create token " + name + "-admin --audience=skquad-console --duration=8h"))
+
+		// The account the hint mints tokens for has to exist, and must never
+		// mount its own token into anything.
+		var sa corev1.ServiceAccount
+		Expect(k8sClient.Get(ctx, named(name+"-admin"), &sa)).To(Succeed())
+		Expect(sa.AutomountServiceAccountToken).To(HaveValue(BeFalse()))
+	})
+
+	It("does not forward the console API outside token mode", func() {
+		driveToInterface(validPlatform(name))
+
+		var web appsv1.Deployment
+		Expect(k8sClient.Get(ctx, named(name+"-web"), &web)).To(Succeed())
+		env := web.Spec.Template.Spec.Containers[0].Env
+		_, ok := envValue(env, "SKQUAD_API_FORWARD")
+		Expect(ok).To(BeFalse())
+		_, ok = envValue(env, "SKQUAD_TOKEN_HINT")
+		Expect(ok).To(BeFalse())
+
+		// And an oidc platform gets no sign-in account to find.
+		var sa corev1.ServiceAccount
+		err := k8sClient.Get(ctx, named(name+"-admin"), &sa)
+		Expect(errors.IsNotFound(err)).To(BeTrue())
+	})
+
 	It("gives the console no login settings in dev mode", func() {
 		p := validPlatform(name)
 		p.Spec.AuthMode = platformv1alpha1.AuthModeDev

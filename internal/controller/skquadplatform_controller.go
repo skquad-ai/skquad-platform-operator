@@ -126,7 +126,7 @@ func (r *SkquadPlatformReconciler) reconcilePhases(ctx context.Context, req ctrl
 	if errors.Is(err, ErrOrphanedPostgresVolume) {
 		log.Info("refusing to reconcile", "reason", "orphaned postgres volume")
 		status.add(ComponentPostgres, false)
-		return r.degraded(ctx, &platform, status,
+		return r.degraded(ctx, &platform, status, platformv1alpha1.PhaseDatabase,
 			"OrphanedDatabaseVolume",
 			fmt.Sprintf("the volume data-%s-0 exists but Secret %s, which held its password, does not. "+
 				"Postgres stores only a hash, so the password cannot be recovered. "+
@@ -146,7 +146,7 @@ func (r *SkquadPlatformReconciler) reconcilePhases(ctx context.Context, req ctrl
 	if errors.Is(err, ErrOrphanedGatewayCredentials) {
 		log.Info("refusing to reconcile", "reason", "orphaned gateway credentials")
 		status.add(ComponentLlmGateway, false)
-		return r.degraded(ctx, &platform, status,
+		return r.degraded(ctx, &platform, status, platformv1alpha1.PhaseControl,
 			"OrphanedGatewayCredentials",
 			fmt.Sprintf("the database volume exists but Secret %s, holding the LiteLLM master key, does not. "+
 				"That key encrypts the provider credentials stored in the database, so a new one would leave "+
@@ -176,6 +176,10 @@ func (r *SkquadPlatformReconciler) reconcilePhases(ctx context.Context, req ctrl
 	status.add(ComponentToolGateway, toolReady)
 
 	if !toolReady || !canaryReady {
+		if msg := r.canaryStuck(ctx, &platform, canaryReady); msg != "" {
+			return r.degraded(ctx, &platform, status, platformv1alpha1.PhaseToolPlane,
+				"FenceCanaryNotPassing", msg)
+		}
 		return r.waitAt(ctx, &platform, status, platformv1alpha1.PhaseToolPlane)
 	}
 
@@ -303,13 +307,38 @@ func (r *SkquadPlatformReconciler) waitAt(
 	return r.finish(ctx, p, status, phase)
 }
 
+var canaryPatience = 10 * time.Minute
+
+func (r *SkquadPlatformReconciler) canaryStuck(
+	ctx context.Context, p *platformv1alpha1.SkquadPlatform, canaryReady bool,
+) string {
+	if canaryReady {
+		return ""
+	}
+	var dep appsv1.Deployment
+	key := types.NamespacedName{Name: fenceCanaryName(p), Namespace: p.Namespace}
+	if err := r.Get(ctx, key, &dep); err != nil {
+		return ""
+	}
+	waited := time.Since(dep.CreationTimestamp.Time).Round(time.Minute)
+	if waited < canaryPatience {
+		return ""
+	}
+	return fmt.Sprintf("the fence canary has not passed in %s. It passes only once the egress "+
+		"NetworkPolicy provably blocks traffic, so either its pods are not running, or the CNI "+
+		"does not enforce NetworkPolicy — kind's and minikube's defaults do not. Without "+
+		"enforcement the tool gateway stays unready: install an enforcing CNI, or use the "+
+		"minimal profile, which has no tool plane.", waited)
+}
+
 func (r *SkquadPlatformReconciler) degraded(
 	ctx context.Context,
 	p *platformv1alpha1.SkquadPlatform,
 	status *statusBuilder,
+	phase string,
 	reason, message string,
 ) (ctrl.Result, error) {
-	p.Status.Phase = platformv1alpha1.PhaseDatabase
+	p.Status.Phase = phase
 	p.Status.Components = status.components
 	p.Status.ComponentsReady = status.summary()
 	p.Status.ObservedGeneration = p.Generation

@@ -130,14 +130,23 @@ one port-forward is a complete working install -- no ingress needed.
 ### Remove it
 
 ```sh
+curl -fsSL https://raw.githubusercontent.com/skquad-ai/skquad-platform-operator/main/uninstall.sh | bash
+```
+
+This removes agents, squads, every platform, the platform namespace with its
+database volume, then the operator and the CRDs, in the order the finalizers
+need. Pass `--keep-data` to keep each platform namespace: the database volume
+and the Secret holding its password survive, and the next install into that
+namespace picks both up and keeps the data.
+
+To remove only the platform and keep the operator:
+
+```sh
 kubectl -n skquad delete skquadplatform skquad
 ```
 
-This removes the platform. The operator, the CRDs, the namespaces and the
-database volume stay. Before recreating a platform on a retained volume, read
-[#8](https://github.com/skquad-ai/skquad-platform-operator/issues/8). A full
-uninstall script is tracked in
-[#14](https://github.com/skquad-ai/skquad-platform-operator/issues/14).
+The namespace, the database volume and its password Secret stay, so
+recreating the platform finds its data again.
 
 ## Configuration
 

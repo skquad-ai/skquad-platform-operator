@@ -25,6 +25,7 @@ import (
 	corev1 "k8s.io/api/core/v1"
 	networkingv1 "k8s.io/api/networking/v1"
 	"k8s.io/apimachinery/pkg/api/errors"
+	"k8s.io/apimachinery/pkg/api/meta"
 	metav1 "k8s.io/apimachinery/pkg/apis/meta/v1"
 	"k8s.io/apimachinery/pkg/types"
 
@@ -228,6 +229,73 @@ var _ = Describe("Tool plane", func() {
 			// own; it just refuses to move on.
 			Expect(stored.Status.Phase).To(Equal(platformv1alpha1.PhaseToolPlane))
 			Expect(stored.Status.ComponentsReady).To(Equal("3/5"))
+		})
+	})
+
+	Context("When the canary cannot pass", func() {
+		const name = "tp-canary"
+
+		key := types.NamespacedName{Name: name, Namespace: "default"}
+
+		BeforeEach(func() {
+			Expect(k8sClient.Create(ctx, validPlatform(name))).To(Succeed())
+			_, err := reconcileOnce(ctx, key)
+			Expect(err).NotTo(HaveOccurred())
+			markPostgresReady(ctx, name)
+			_, err = reconcileOnce(ctx, key)
+			Expect(err).NotTo(HaveOccurred())
+			markDeploymentReady(ctx, name+"-api-server")
+			markDeploymentReady(ctx, name+"-llm-gateway")
+			_, err = reconcileOnce(ctx, key)
+			Expect(err).NotTo(HaveOccurred())
+		})
+
+		AfterEach(func() {
+			deletePlatform(ctx, key)
+			for _, n := range []string{name + "-postgres", name + "-llm-gateway", name + "-tool-gateway"} {
+				_ = k8sClient.Delete(ctx, &corev1.Secret{
+					ObjectMeta: metav1.ObjectMeta{Name: n, Namespace: "default"},
+				})
+			}
+		})
+
+		It("stays patient while the canary is young", func() {
+			_, err := reconcileOnce(ctx, key)
+			Expect(err).NotTo(HaveOccurred())
+
+			var p platformv1alpha1.SkquadPlatform
+			Expect(k8sClient.Get(ctx, key, &p)).To(Succeed())
+			Expect(p.Status.Phase).To(Equal(platformv1alpha1.PhaseToolPlane))
+			degraded := meta.FindStatusCondition(p.Status.Conditions, platformv1alpha1.ConditionDegraded)
+			Expect(degraded).NotTo(BeNil())
+			Expect(degraded.Status).To(Equal(metav1.ConditionFalse))
+		})
+
+		It("names the likely cause once the canary has had its chance", func() {
+			old := canaryPatience
+			canaryPatience = 0
+			defer func() { canaryPatience = old }()
+
+			_, err := reconcileOnce(ctx, key)
+			Expect(err).NotTo(HaveOccurred())
+
+			var p platformv1alpha1.SkquadPlatform
+			Expect(k8sClient.Get(ctx, key, &p)).To(Succeed())
+			Expect(p.Status.Phase).To(Equal(platformv1alpha1.PhaseToolPlane))
+			degraded := meta.FindStatusCondition(p.Status.Conditions, platformv1alpha1.ConditionDegraded)
+			Expect(degraded).NotTo(BeNil())
+			Expect(degraded.Status).To(Equal(metav1.ConditionTrue))
+			Expect(degraded.Reason).To(Equal("FenceCanaryNotPassing"))
+			Expect(degraded.Message).To(ContainSubstring("NetworkPolicy"))
+
+			markDeploymentReady(ctx, name+"-tool-gateway")
+			markDeploymentReady(ctx, name+"-fence-canary")
+			_, err = reconcileOnce(ctx, key)
+			Expect(err).NotTo(HaveOccurred())
+
+			Expect(k8sClient.Get(ctx, key, &p)).To(Succeed())
+			degraded = meta.FindStatusCondition(p.Status.Conditions, platformv1alpha1.ConditionDegraded)
+			Expect(degraded.Status).To(Equal(metav1.ConditionFalse))
 		})
 	})
 

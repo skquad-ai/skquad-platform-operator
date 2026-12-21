@@ -188,6 +188,8 @@ func squadBrowserClusterRoleName(p *platformv1alpha1.SkquadPlatform) string {
 	return p.Name + "-operator-squad-browser"
 }
 
+// #nosec G101 -- the Secret's NAME, fixed by upstream's custody convention;
+// the token inside is minted at install.
 const browserMcpCustodySecretName = "skquad-mcp-736b7175-6164-4000-8000-0000000000b0"
 
 const envControlPlaneURL = "SKQUAD_CONTROL_PLANE_URL"

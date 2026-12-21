@@ -29,6 +29,7 @@ import (
 	"sigs.k8s.io/controller-runtime/pkg/controller/controllerutil"
 
 	platformv1alpha1 "github.com/skquad-ai/skquad-platform-operator/api/v1alpha1"
+	"github.com/skquad-ai/skquad-platform-operator/internal/platform"
 )
 
 const managedByLabel = "app.kubernetes.io/managed-by"
@@ -45,7 +46,7 @@ func (r *SkquadPlatformReconciler) ensureQuarantineNamespace(
 		if ns.Labels == nil {
 			ns.Labels = map[string]string{}
 		}
-		for k, v := range labelsFor(p, component) {
+		for k, v := range platform.LabelsFor(p, component) {
 			ns.Labels[k] = v
 		}
 		for _, mode := range []string{"enforce", "audit", "warn"} {
@@ -82,7 +83,7 @@ func (r *SkquadPlatformReconciler) ensureInternalToken(
 			ObjectMeta: metav1.ObjectMeta{
 				Name:      name,
 				Namespace: p.Namespace,
-				Labels:    labelsFor(p, ComponentToolGateway),
+				Labels:    platform.LabelsFor(p, platform.ComponentToolGateway),
 			},
 			Type:       corev1.SecretTypeOpaque,
 			StringData: map[string]string{"token": token},
@@ -116,7 +117,7 @@ func (r *SkquadPlatformReconciler) ensureInternalToken(
 		ObjectMeta: metav1.ObjectMeta{
 			Name:      name,
 			Namespace: mirrorNamespace,
-			Labels:    labelsFor(p, component),
+			Labels:    platform.LabelsFor(p, component),
 		},
 		Type: corev1.SecretTypeOpaque,
 		Data: map[string][]byte{"token": home.Data["token"]},
@@ -146,7 +147,7 @@ func (r *SkquadPlatformReconciler) ensureSecretOnce(
 		ObjectMeta: metav1.ObjectMeta{
 			Name:      name,
 			Namespace: namespace,
-			Labels:    labelsFor(p, component),
+			Labels:    platform.LabelsFor(p, component),
 		},
 		Type:       corev1.SecretTypeOpaque,
 		StringData: stringData,
@@ -178,10 +179,10 @@ func apiServerStatusRules(deploymentName string) []rbacv1.PolicyRule {
 func (r *SkquadPlatformReconciler) ensureApiServerStatusRole(
 	ctx context.Context, p *platformv1alpha1.SkquadPlatform, namespace, deploymentName string,
 ) error {
-	name := apiServerName(p) + "-status"
+	name := platform.ApiServerName(p) + "-status"
 	role := &rbacv1.Role{ObjectMeta: metav1.ObjectMeta{Name: name, Namespace: namespace}}
 	if _, err := controllerutil.CreateOrUpdate(ctx, r.Client, role, func() error {
-		role.Labels = labelsFor(p, ComponentApiServer)
+		role.Labels = platform.LabelsFor(p, platform.ComponentApiServer)
 		role.Rules = apiServerStatusRules(deploymentName)
 		return nil
 	}); err != nil {
@@ -190,7 +191,7 @@ func (r *SkquadPlatformReconciler) ensureApiServerStatusRole(
 
 	binding := &rbacv1.RoleBinding{ObjectMeta: metav1.ObjectMeta{Name: name, Namespace: namespace}}
 	_, err := controllerutil.CreateOrUpdate(ctx, r.Client, binding, func() error {
-		binding.Labels = labelsFor(p, ComponentApiServer)
+		binding.Labels = platform.LabelsFor(p, platform.ComponentApiServer)
 		binding.RoleRef = rbacv1.RoleRef{
 			APIGroup: "rbac.authorization.k8s.io",
 			Kind:     "Role",
@@ -198,7 +199,7 @@ func (r *SkquadPlatformReconciler) ensureApiServerStatusRole(
 		}
 		binding.Subjects = []rbacv1.Subject{{
 			Kind:      "ServiceAccount",
-			Name:      apiServerName(p),
+			Name:      platform.ApiServerName(p),
 			Namespace: p.Namespace,
 		}}
 		return nil

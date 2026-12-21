@@ -38,6 +38,7 @@ import (
 	logf "sigs.k8s.io/controller-runtime/pkg/log"
 
 	platformv1alpha1 "github.com/skquad-ai/skquad-platform-operator/api/v1alpha1"
+	"github.com/skquad-ai/skquad-platform-operator/internal/platform"
 )
 
 const requeueWhilePending = 10 * time.Second
@@ -109,112 +110,112 @@ func (r *SkquadPlatformReconciler) reportPhaseError(
 func (r *SkquadPlatformReconciler) reconcilePhases(ctx context.Context, req ctrl.Request) (ctrl.Result, error) {
 	log := logf.FromContext(ctx)
 
-	var platform platformv1alpha1.SkquadPlatform
-	if err := r.Get(ctx, req.NamespacedName, &platform); err != nil {
+	var plat platformv1alpha1.SkquadPlatform
+	if err := r.Get(ctx, req.NamespacedName, &plat); err != nil {
 		return ctrl.Result{}, client.IgnoreNotFound(err)
 	}
 
-	if !platform.DeletionTimestamp.IsZero() {
-		return r.finalize(ctx, &platform)
+	if !plat.DeletionTimestamp.IsZero() {
+		return r.finalize(ctx, &plat)
 	}
-	if !controllerutil.ContainsFinalizer(&platform, clusterScopedFinalizer) {
-		controllerutil.AddFinalizer(&platform, clusterScopedFinalizer)
-		if err := r.Update(ctx, &platform); err != nil {
+	if !controllerutil.ContainsFinalizer(&plat, clusterScopedFinalizer) {
+		controllerutil.AddFinalizer(&plat, clusterScopedFinalizer)
+		if err := r.Update(ctx, &plat); err != nil {
 			return ctrl.Result{}, err
 		}
 	}
 
 	status := &statusBuilder{}
 
-	dbReady, err := r.reconcileDatabase(ctx, &platform)
+	dbReady, err := r.reconcileDatabase(ctx, &plat)
 	if errors.Is(err, ErrOrphanedPostgresVolume) {
 		log.Info("refusing to reconcile", "reason", "orphaned postgres volume")
-		status.add(ComponentPostgres, false)
-		return r.degraded(ctx, &platform, status, platformv1alpha1.PhaseDatabase,
+		status.add(platform.ComponentPostgres, false)
+		return r.degraded(ctx, &plat, status, platformv1alpha1.PhaseDatabase,
 			"OrphanedDatabaseVolume",
 			fmt.Sprintf("the volume data-%s-0 exists but Secret %s, which held its password, does not. "+
 				"Postgres stores only a hash, so the password cannot be recovered. "+
 				"Restore that Secret to keep the data, or delete the volume to start a new database.",
-				postgresName(&platform), postgresSecretName(&platform)))
+				platform.PostgresName(&plat), platform.PostgresSecretName(&plat)))
 	}
 	if err != nil {
 		return ctrl.Result{}, fmt.Errorf("database phase: %w", err)
 	}
-	status.add(ComponentPostgres, dbReady)
+	status.add(platform.ComponentPostgres, dbReady)
 
 	if !dbReady {
-		return r.waitAt(ctx, &platform, status, platformv1alpha1.PhaseDatabase)
+		return r.waitAt(ctx, &plat, status, platformv1alpha1.PhaseDatabase)
 	}
 
-	gatewayReady, err := r.reconcileLlmGateway(ctx, &platform)
+	gatewayReady, err := r.reconcileLlmGateway(ctx, &plat)
 	if errors.Is(err, ErrOrphanedGatewayCredentials) {
 		log.Info("refusing to reconcile", "reason", "orphaned gateway credentials")
-		status.add(ComponentLlmGateway, false)
-		return r.degraded(ctx, &platform, status, platformv1alpha1.PhaseControl,
+		status.add(platform.ComponentLlmGateway, false)
+		return r.degraded(ctx, &plat, status, platformv1alpha1.PhaseControl,
 			"OrphanedGatewayCredentials",
 			fmt.Sprintf("the database volume exists but Secret %s, holding the LiteLLM master key, does not. "+
 				"That key encrypts the provider credentials stored in the database, so a new one would leave "+
 				"them unreadable. Restore that Secret, or delete the volume to start a new database.",
-				llmGatewaySecretName(&platform)))
+				platform.LlmGatewaySecretName(&plat)))
 	}
 	if err != nil {
 		return ctrl.Result{}, fmt.Errorf("llm gateway: %w", err)
 	}
-	status.add(ComponentLlmGateway, gatewayReady)
+	status.add(platform.ComponentLlmGateway, gatewayReady)
 
-	apiReady, err := r.reconcileApiServer(ctx, &platform)
+	apiReady, err := r.reconcileApiServer(ctx, &plat)
 	if err != nil {
 		return ctrl.Result{}, fmt.Errorf("api server: %w", err)
 	}
-	status.add(ComponentApiServer, apiReady)
+	status.add(platform.ComponentApiServer, apiReady)
 
 	if !gatewayReady || !apiReady {
-		return r.waitAt(ctx, &platform, status, platformv1alpha1.PhaseControl)
+		return r.waitAt(ctx, &plat, status, platformv1alpha1.PhaseControl)
 	}
 
-	if toolPlaneEnabled(&platform) {
-		toolReady, canaryReady, err := r.reconcileToolPlane(ctx, &platform)
+	if platform.ToolPlaneEnabled(&plat) {
+		toolReady, canaryReady, err := r.reconcileToolPlane(ctx, &plat)
 		if err != nil {
 			return ctrl.Result{}, fmt.Errorf("tool plane: %w", err)
 		}
-		status.add(ComponentFenceCanary, canaryReady)
-		status.add(ComponentToolGateway, toolReady)
+		status.add(platform.ComponentFenceCanary, canaryReady)
+		status.add(platform.ComponentToolGateway, toolReady)
 
 		if !toolReady || !canaryReady {
-			if msg := r.canaryStuck(ctx, &platform, canaryReady); msg != "" {
-				return r.degraded(ctx, &platform, status, platformv1alpha1.PhaseToolPlane,
+			if msg := r.canaryStuck(ctx, &plat, canaryReady); msg != "" {
+				return r.degraded(ctx, &plat, status, platformv1alpha1.PhaseToolPlane,
 					"FenceCanaryNotPassing", msg)
 			}
-			return r.waitAt(ctx, &platform, status, platformv1alpha1.PhaseToolPlane)
+			return r.waitAt(ctx, &plat, status, platformv1alpha1.PhaseToolPlane)
 		}
-	} else if err := r.removeToolPlane(ctx, &platform); err != nil {
+	} else if err := r.removeToolPlane(ctx, &plat); err != nil {
 		return ctrl.Result{}, fmt.Errorf("tool plane: %w", err)
 	}
 
-	interfaceReady, err := r.reconcileInterface(ctx, &platform, status)
+	interfaceReady, err := r.reconcileInterface(ctx, &plat, status)
 	if err != nil {
 		return ctrl.Result{}, fmt.Errorf("interface phase: %w", err)
 	}
 	if !interfaceReady {
-		return r.waitAt(ctx, &platform, status, platformv1alpha1.PhaseInterface)
+		return r.waitAt(ctx, &plat, status, platformv1alpha1.PhaseInterface)
 	}
 
-	operatorReady, err := r.reconcileSkquadOperator(ctx, &platform)
+	operatorReady, err := r.reconcileSkquadOperator(ctx, &plat)
 	if err != nil {
 		return ctrl.Result{}, fmt.Errorf("extras phase: %w", err)
 	}
-	status.add(ComponentOperator, operatorReady)
+	status.add(platform.ComponentOperator, operatorReady)
 
-	extrasReady, err := r.reconcileExtras(ctx, &platform, status)
+	extrasReady, err := r.reconcileExtras(ctx, &plat, status)
 	if err != nil {
 		return ctrl.Result{}, fmt.Errorf("extras phase: %w", err)
 	}
 
 	if !operatorReady || !extrasReady {
-		return r.waitAt(ctx, &platform, status, platformv1alpha1.PhaseExtras)
+		return r.waitAt(ctx, &plat, status, platformv1alpha1.PhaseExtras)
 	}
 
-	return r.finish(ctx, &platform, status, platformv1alpha1.PhaseReady)
+	return r.finish(ctx, &plat, status, platformv1alpha1.PhaseReady)
 }
 
 func (r *SkquadPlatformReconciler) reconcileExtras(
@@ -222,45 +223,45 @@ func (r *SkquadPlatformReconciler) reconcileExtras(
 ) (bool, error) {
 	ready := true
 
-	if httpProxyEnabled(p) {
+	if platform.HTTPProxyEnabled(p) {
 		proxyReady, err := r.reconcileHTTPProxy(ctx, p)
 		if err != nil {
 			return false, fmt.Errorf("http proxy: %w", err)
 		}
-		status.add(ComponentHTTPProxy, proxyReady)
+		status.add(platform.ComponentHTTPProxy, proxyReady)
 		ready = ready && proxyReady
 	} else if err := r.removeHTTPProxy(ctx, p); err != nil {
 		return false, fmt.Errorf("http proxy: %w", err)
 	}
 
-	if browserServiceEnabled(p) {
+	if platform.BrowserServiceEnabled(p) {
 		browserReady, err := r.reconcileBrowserService(ctx, p)
 		if err != nil {
 			return false, fmt.Errorf("browser service: %w", err)
 		}
-		status.add(ComponentBrowserService, browserReady)
+		status.add(platform.ComponentBrowserService, browserReady)
 		ready = ready && browserReady
 	} else if err := r.removeBrowserService(ctx, p); err != nil {
 		return false, fmt.Errorf("browser service: %w", err)
 	}
 
-	if terminalServiceEnabled(p) {
+	if platform.TerminalServiceEnabled(p) {
 		terminalReady, err := r.reconcileTerminalService(ctx, p)
 		if err != nil {
 			return false, fmt.Errorf("terminal service: %w", err)
 		}
-		status.add(ComponentTerminalService, terminalReady)
+		status.add(platform.ComponentTerminalService, terminalReady)
 		ready = ready && terminalReady
 	} else if err := r.removeTerminalService(ctx, p); err != nil {
 		return false, fmt.Errorf("terminal service: %w", err)
 	}
 
-	if k8sMcpEnabled(p) {
+	if platform.K8sMcpEnabled(p) {
 		mcpReady, err := r.reconcileK8sMcp(ctx, p)
 		if err != nil {
 			return false, fmt.Errorf("k8s mcp: %w", err)
 		}
-		status.add(ComponentK8sMcp, mcpReady)
+		status.add(platform.ComponentK8sMcp, mcpReady)
 		ready = ready && mcpReady
 	} else if err := r.removeK8sMcp(ctx, p); err != nil {
 		return false, fmt.Errorf("k8s mcp: %w", err)
@@ -278,7 +279,7 @@ func (r *SkquadPlatformReconciler) finalize(
 		return ctrl.Result{}, nil
 	}
 
-	for _, name := range []string{apiServerTokenReviewName(p), skquadOperatorClusterRoleName(p), httpProxyCallersName(p)} {
+	for _, name := range []string{platform.ApiServerTokenReviewName(p), platform.SkquadOperatorClusterRoleName(p), platform.HTTPProxyCallersName(p)} {
 		binding := &rbacv1.ClusterRoleBinding{ObjectMeta: metav1.ObjectMeta{Name: name}}
 		if err := client.IgnoreNotFound(r.Delete(ctx, binding)); err != nil {
 			return ctrl.Result{}, err
@@ -288,22 +289,22 @@ func (r *SkquadPlatformReconciler) finalize(
 			return ctrl.Result{}, err
 		}
 	}
-	browserRole := &rbacv1.ClusterRole{ObjectMeta: metav1.ObjectMeta{Name: squadBrowserClusterRoleName(p)}}
+	browserRole := &rbacv1.ClusterRole{ObjectMeta: metav1.ObjectMeta{Name: platform.SquadBrowserClusterRoleName(p)}}
 	if err := client.IgnoreNotFound(r.Delete(ctx, browserRole)); err != nil {
 		return ctrl.Result{}, err
 	}
 
-	for _, ns := range []string{browserNamespaceName(p), egressNamespaceName(p), terminalNamespaceName(p)} {
+	for _, ns := range []string{platform.BrowserNamespaceName(p), platform.EgressNamespaceName(p), platform.TerminalNamespaceName(p)} {
 		if err := r.deleteQuarantineNamespace(ctx, ns); err != nil {
 			return ctrl.Result{}, err
 		}
 	}
 
 	never := func(string) bool { return false }
-	if err := r.cleanStaleK8sMcpRBAC(ctx, p, k8sMcpReaderName(p), never); err != nil {
+	if err := r.cleanStaleK8sMcpRBAC(ctx, p, platform.K8sMcpReaderName(p), never); err != nil {
 		return ctrl.Result{}, err
 	}
-	if err := r.cleanStaleK8sMcpRBAC(ctx, p, k8sMcpArgoRoleName(p), never); err != nil {
+	if err := r.cleanStaleK8sMcpRBAC(ctx, p, platform.K8sMcpArgoRoleName(p), never); err != nil {
 		return ctrl.Result{}, err
 	}
 
@@ -399,7 +400,7 @@ func (r *SkquadPlatformReconciler) canaryStuck(
 		return ""
 	}
 	var dep appsv1.Deployment
-	key := types.NamespacedName{Name: fenceCanaryName(p), Namespace: p.Namespace}
+	key := types.NamespacedName{Name: platform.FenceCanaryName(p), Namespace: p.Namespace}
 	if err := r.Get(ctx, key, &dep); err != nil {
 		return ""
 	}
@@ -534,7 +535,7 @@ func (r *SkquadPlatformReconciler) ensureServiceAccount(
 		ObjectMeta: metav1.ObjectMeta{Name: name, Namespace: p.Namespace},
 	}
 	_, err := controllerutil.CreateOrUpdate(ctx, r.Client, sa, func() error {
-		sa.Labels = labelsFor(p, component)
+		sa.Labels = platform.LabelsFor(p, component)
 		return controllerutil.SetControllerReference(p, sa, r.Scheme)
 	})
 	return err

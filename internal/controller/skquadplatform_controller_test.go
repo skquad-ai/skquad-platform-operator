@@ -105,11 +105,11 @@ var _ = Describe("SkquadPlatform Controller", func() {
 			// a ready replica and the gate must not open.
 			Expect(result.RequeueAfter).To(Equal(requeueWhilePending))
 
-			var platform platformv1alpha1.SkquadPlatform
-			Expect(k8sClient.Get(ctx, key, &platform)).To(Succeed())
-			Expect(platform.Status.Phase).To(Equal(platformv1alpha1.PhaseDatabase))
-			Expect(platform.Status.ComponentsReady).To(Equal("0/1"))
-			Expect(platform.Status.ObservedGeneration).To(Equal(platform.Generation))
+			var plat platformv1alpha1.SkquadPlatform
+			Expect(k8sClient.Get(ctx, key, &plat)).To(Succeed())
+			Expect(plat.Status.Phase).To(Equal(platformv1alpha1.PhaseDatabase))
+			Expect(plat.Status.ComponentsReady).To(Equal("0/1"))
+			Expect(plat.Status.ObservedGeneration).To(Equal(plat.Generation))
 		})
 
 		It("leaves the credentials secret unowned so it outlives the platform", func() {
@@ -161,9 +161,9 @@ var _ = Describe("SkquadPlatform Controller", func() {
 			err = k8sClient.Get(ctx, pgKey, &secret)
 			Expect(errors.IsNotFound(err)).To(BeTrue())
 
-			var platform platformv1alpha1.SkquadPlatform
-			Expect(k8sClient.Get(ctx, key, &platform)).To(Succeed())
-			degraded := meta.FindStatusCondition(platform.Status.Conditions, platformv1alpha1.ConditionDegraded)
+			var plat platformv1alpha1.SkquadPlatform
+			Expect(k8sClient.Get(ctx, key, &plat)).To(Succeed())
+			degraded := meta.FindStatusCondition(plat.Status.Conditions, platformv1alpha1.ConditionDegraded)
 			Expect(degraded).NotTo(BeNil())
 			Expect(degraded.Status).To(Equal(metav1.ConditionTrue))
 			Expect(degraded.Reason).To(Equal("OrphanedDatabaseVolume"))
@@ -202,12 +202,12 @@ var _ = Describe("SkquadPlatform Controller", func() {
 		})
 
 		It("waits for the referenced secret rather than creating a postgres", func() {
-			platform := validPlatform(resourceName)
-			platform.Spec.Database = platformv1alpha1.DatabaseSpec{
+			plat := validPlatform(resourceName)
+			plat.Spec.Database = platformv1alpha1.DatabaseSpec{
 				Mode:     platformv1alpha1.DatabaseExternal,
 				External: &platformv1alpha1.SecretKeyRef{Name: "external-db", Key: "url"},
 			}
-			Expect(k8sClient.Create(ctx, platform)).To(Succeed())
+			Expect(k8sClient.Create(ctx, plat)).To(Succeed())
 
 			_, err := reconcileOnce(ctx, key)
 			Expect(err).NotTo(HaveOccurred())
@@ -424,19 +424,19 @@ func markPostgresReady(ctx context.Context, platformName string) {
 // the finalizer clears, leaving nothing for the next spec to trip over.
 func deletePlatform(ctx context.Context, key types.NamespacedName) {
 	GinkgoHelper()
-	var platform platformv1alpha1.SkquadPlatform
-	if err := k8sClient.Get(ctx, key, &platform); errors.IsNotFound(err) {
+	var plat platformv1alpha1.SkquadPlatform
+	if err := k8sClient.Get(ctx, key, &plat); errors.IsNotFound(err) {
 		return
 	} else {
 		Expect(err).NotTo(HaveOccurred())
 	}
-	Expect(k8sClient.Delete(ctx, &platform)).To(Succeed())
+	Expect(k8sClient.Delete(ctx, &plat)).To(Succeed())
 
 	_, err := reconcileOnce(ctx, key)
 	Expect(err).NotTo(HaveOccurred())
 
 	Eventually(func() bool {
-		return errors.IsNotFound(k8sClient.Get(ctx, key, &platform))
+		return errors.IsNotFound(k8sClient.Get(ctx, key, &plat))
 	}).Should(BeTrue(), "the finalizer must release the platform")
 }
 

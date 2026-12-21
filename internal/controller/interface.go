@@ -30,6 +30,7 @@ import (
 	"sigs.k8s.io/controller-runtime/pkg/controller/controllerutil"
 
 	platformv1alpha1 "github.com/skquad-ai/skquad-platform-operator/api/v1alpha1"
+	"github.com/skquad-ai/skquad-platform-operator/internal/platform"
 )
 
 const (
@@ -42,23 +43,23 @@ func (r *SkquadPlatformReconciler) reconcileInterface(
 ) (bool, error) {
 	allReady := true
 
-	if embedderEnabled(p) {
+	if platform.EmbedderEnabled(p) {
 		ready, err := r.reconcileEmbedder(ctx, p)
 		if err != nil {
 			return false, err
 		}
-		status.add(ComponentEmbedder, ready)
+		status.add(platform.ComponentEmbedder, ready)
 		allReady = allReady && ready
 	} else if err := r.removeEmbedder(ctx, p); err != nil {
 		return false, err
 	}
 
-	if webConsoleEnabled(p) {
+	if platform.WebConsoleEnabled(p) {
 		ready, err := r.reconcileWebConsole(ctx, p)
 		if err != nil {
 			return false, err
 		}
-		status.add(ComponentWebConsole, ready)
+		status.add(platform.ComponentWebConsole, ready)
 		allReady = allReady && ready
 	} else if err := r.removeWebConsole(ctx, p); err != nil {
 		return false, err
@@ -73,12 +74,12 @@ func (r *SkquadPlatformReconciler) reconcileEmbedder(
 	spec := p.Spec.Components.Embedder
 
 	svc := &corev1.Service{
-		ObjectMeta: metav1.ObjectMeta{Name: embedderName(p), Namespace: p.Namespace},
+		ObjectMeta: metav1.ObjectMeta{Name: platform.EmbedderName(p), Namespace: p.Namespace},
 	}
 	if _, err := controllerutil.CreateOrUpdate(ctx, r.Client, svc, func() error {
-		svc.Labels = labelsFor(p, ComponentEmbedder)
+		svc.Labels = platform.LabelsFor(p, platform.ComponentEmbedder)
 		svc.Spec.Type = corev1.ServiceTypeClusterIP
-		svc.Spec.Selector = selectorFor(p, ComponentEmbedder)
+		svc.Spec.Selector = platform.SelectorFor(p, platform.ComponentEmbedder)
 		svc.Spec.Ports = []corev1.ServicePort{{
 			Name:       "http",
 			Port:       embedderPort,
@@ -91,14 +92,14 @@ func (r *SkquadPlatformReconciler) reconcileEmbedder(
 	}
 
 	dep := &appsv1.Deployment{
-		ObjectMeta: metav1.ObjectMeta{Name: embedderName(p), Namespace: p.Namespace},
+		ObjectMeta: metav1.ObjectMeta{Name: platform.EmbedderName(p), Namespace: p.Namespace},
 	}
 	if _, err := controllerutil.CreateOrUpdate(ctx, r.Client, dep, func() error {
-		dep.Labels = labelsFor(p, ComponentEmbedder)
+		dep.Labels = platform.LabelsFor(p, platform.ComponentEmbedder)
 		dep.Spec.Replicas = replicasOrOne(spec.Replicas)
-		dep.Spec.Selector = &metav1.LabelSelector{MatchLabels: selectorFor(p, ComponentEmbedder)}
+		dep.Spec.Selector = &metav1.LabelSelector{MatchLabels: platform.SelectorFor(p, platform.ComponentEmbedder)}
 		dep.Spec.Strategy = appsv1.DeploymentStrategy{Type: appsv1.RecreateDeploymentStrategyType}
-		dep.Spec.Template.Labels = labelsFor(p, ComponentEmbedder)
+		dep.Spec.Template.Labels = platform.LabelsFor(p, platform.ComponentEmbedder)
 		dep.Spec.Template.Spec.AutomountServiceAccountToken = ptrTo(false)
 		dep.Spec.Template.Spec.NodeSelector = spec.NodeSelector
 		dep.Spec.Template.Spec.Tolerations = spec.Tolerations
@@ -108,15 +109,15 @@ func (r *SkquadPlatformReconciler) reconcileEmbedder(
 		}}
 		dep.Spec.Template.Spec.Containers = []corev1.Container{{
 			Name:            "embedder",
-			Image:           componentImage(p, repoEmbedder, spec.ComponentSpec),
-			ImagePullPolicy: pullPolicy(componentImage(p, repoEmbedder, spec.ComponentSpec)),
+			Image:           platform.ComponentImage(p, platform.RepoEmbedder, spec.ComponentSpec),
+			ImagePullPolicy: platform.PullPolicy(platform.ComponentImage(p, platform.RepoEmbedder, spec.ComponentSpec)),
 			Ports: []corev1.ContainerPort{{
 				Name:          "http",
 				ContainerPort: embedderPort,
 				Protocol:      corev1.ProtocolTCP,
 			}},
 			VolumeMounts: []corev1.VolumeMount{{Name: "tmp", MountPath: "/tmp"}},
-			Resources:    withMemoryDefaults(spec.Resources, "1Gi", "4Gi"),
+			Resources:    platform.WithMemoryDefaults(spec.Resources, "1Gi", "4Gi"),
 			ReadinessProbe: &corev1.Probe{
 				ProbeHandler:        httpProbe("/health", "http"),
 				InitialDelaySeconds: 5,
@@ -146,12 +147,12 @@ func (r *SkquadPlatformReconciler) reconcileWebConsole(
 	spec := p.Spec.Components.WebConsole
 
 	svc := &corev1.Service{
-		ObjectMeta: metav1.ObjectMeta{Name: webConsoleName(p), Namespace: p.Namespace},
+		ObjectMeta: metav1.ObjectMeta{Name: platform.WebConsoleName(p), Namespace: p.Namespace},
 	}
 	if _, err := controllerutil.CreateOrUpdate(ctx, r.Client, svc, func() error {
-		svc.Labels = labelsFor(p, ComponentWebConsole)
+		svc.Labels = platform.LabelsFor(p, platform.ComponentWebConsole)
 		svc.Spec.Type = corev1.ServiceTypeClusterIP
-		svc.Spec.Selector = selectorFor(p, ComponentWebConsole)
+		svc.Spec.Selector = platform.SelectorFor(p, platform.ComponentWebConsole)
 		svc.Spec.Ports = []corev1.ServicePort{{
 			Name:       "http",
 			Port:       80,
@@ -164,13 +165,13 @@ func (r *SkquadPlatformReconciler) reconcileWebConsole(
 	}
 
 	dep := &appsv1.Deployment{
-		ObjectMeta: metav1.ObjectMeta{Name: webConsoleName(p), Namespace: p.Namespace},
+		ObjectMeta: metav1.ObjectMeta{Name: platform.WebConsoleName(p), Namespace: p.Namespace},
 	}
 	if _, err := controllerutil.CreateOrUpdate(ctx, r.Client, dep, func() error {
-		dep.Labels = labelsFor(p, ComponentWebConsole)
+		dep.Labels = platform.LabelsFor(p, platform.ComponentWebConsole)
 		dep.Spec.Replicas = replicasOrOne(spec.Replicas)
-		dep.Spec.Selector = &metav1.LabelSelector{MatchLabels: selectorFor(p, ComponentWebConsole)}
-		dep.Spec.Template.Labels = labelsFor(p, ComponentWebConsole)
+		dep.Spec.Selector = &metav1.LabelSelector{MatchLabels: platform.SelectorFor(p, platform.ComponentWebConsole)}
+		dep.Spec.Template.Labels = platform.LabelsFor(p, platform.ComponentWebConsole)
 		dep.Spec.Template.Spec.AutomountServiceAccountToken = ptrTo(false)
 		dep.Spec.Template.Spec.NodeSelector = spec.NodeSelector
 		dep.Spec.Template.Spec.Tolerations = spec.Tolerations
@@ -184,8 +185,8 @@ func (r *SkquadPlatformReconciler) reconcileWebConsole(
 		}}
 		dep.Spec.Template.Spec.Containers = []corev1.Container{{
 			Name:            "web",
-			Image:           componentImage(p, repoWeb, spec.ComponentSpec),
-			ImagePullPolicy: pullPolicy(componentImage(p, repoWeb, spec.ComponentSpec)),
+			Image:           platform.ComponentImage(p, platform.RepoWeb, spec.ComponentSpec),
+			ImagePullPolicy: platform.PullPolicy(platform.ComponentImage(p, platform.RepoWeb, spec.ComponentSpec)),
 			Ports: []corev1.ContainerPort{{
 				Name:          "http",
 				ContainerPort: webConsolePort,
@@ -196,7 +197,7 @@ func (r *SkquadPlatformReconciler) reconcileWebConsole(
 				Name:      "next-image-cache",
 				MountPath: "/app/.next/cache",
 			}},
-			Resources: withMemoryDefaults(spec.Resources, "128Mi", "512Mi"),
+			Resources: platform.WithMemoryDefaults(spec.Resources, "128Mi", "512Mi"),
 		}}
 		return controllerutil.SetControllerReference(p, dep, r.Scheme)
 	}); err != nil {
@@ -255,14 +256,14 @@ func webConsoleEnv(p *platformv1alpha1.SkquadPlatform) []corev1.EnvVar {
 func (r *SkquadPlatformReconciler) removeEmbedder(
 	ctx context.Context, p *platformv1alpha1.SkquadPlatform,
 ) error {
-	return r.deleteOwned(ctx, p, embedderName(p),
+	return r.deleteOwned(ctx, p, platform.EmbedderName(p),
 		&appsv1.Deployment{}, &corev1.Service{})
 }
 
 func (r *SkquadPlatformReconciler) removeWebConsole(
 	ctx context.Context, p *platformv1alpha1.SkquadPlatform,
 ) error {
-	return r.deleteOwned(ctx, p, webConsoleName(p),
+	return r.deleteOwned(ctx, p, platform.WebConsoleName(p),
 		&appsv1.Deployment{}, &corev1.Service{})
 }
 

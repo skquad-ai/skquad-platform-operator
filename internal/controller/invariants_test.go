@@ -31,6 +31,7 @@ import (
 	"sigs.k8s.io/controller-runtime/pkg/client"
 
 	platformv1alpha1 "github.com/skquad-ai/skquad-platform-operator/api/v1alpha1"
+	"github.com/skquad-ai/skquad-platform-operator/internal/platform"
 )
 
 // resourceVersions reads the current resourceVersion of each object. A
@@ -272,20 +273,20 @@ var _ = Describe("Reconciler invariants", func() {
 			spec := platformv1alpha1.ComponentSpec{ImageDigest: digest}
 
 			// A tag can move under a running platform; a digest cannot.
-			Expect(componentImage(p, repoApiServer, spec)).
+			Expect(platform.ComponentImage(p, platform.RepoApiServer, spec)).
 				To(Equal("ghcr.io/skquad-ai/skquad-api-server@" + digest))
 		})
 
 		It("uses the platform version as the tag when no digest is pinned", func() {
 			p := validPlatform("img")
-			Expect(componentImage(p, repoApiServer, platformv1alpha1.ComponentSpec{})).
+			Expect(platform.ComponentImage(p, platform.RepoApiServer, platformv1alpha1.ComponentSpec{})).
 				To(Equal("ghcr.io/skquad-ai/skquad-api-server:0.2"))
 		})
 
 		It("honours a registry override so a mirror repoints every component", func() {
 			p := validPlatform("img")
 			p.Spec.Registry = "localhost"
-			Expect(componentImage(p, repoLlmGateway, platformv1alpha1.ComponentSpec{})).
+			Expect(platform.ComponentImage(p, platform.RepoLlmGateway, platformv1alpha1.ComponentSpec{})).
 				To(Equal("localhost/skquad-llm-gateway:0.2"))
 		})
 	})

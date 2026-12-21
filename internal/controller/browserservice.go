@@ -31,6 +31,7 @@ import (
 	"sigs.k8s.io/controller-runtime/pkg/controller/controllerutil"
 
 	platformv1alpha1 "github.com/skquad-ai/skquad-platform-operator/api/v1alpha1"
+	"github.com/skquad-ai/skquad-platform-operator/internal/platform"
 )
 
 const browserServicePort = 8090
@@ -39,11 +40,11 @@ const browserEgressLabel = "skquad.io/browser-egress"
 func (r *SkquadPlatformReconciler) reconcileBrowserService(
 	ctx context.Context, p *platformv1alpha1.SkquadPlatform,
 ) (bool, error) {
-	ns := browserNamespaceName(p)
-	if err := r.ensureQuarantineNamespace(ctx, p, ns, ComponentBrowserService); err != nil {
+	ns := platform.BrowserNamespaceName(p)
+	if err := r.ensureQuarantineNamespace(ctx, p, ns, platform.ComponentBrowserService); err != nil {
 		return false, err
 	}
-	if err := r.ensureInternalToken(ctx, p, browserTokenSecretName(p), ComponentBrowserService, ns); err != nil {
+	if err := r.ensureInternalToken(ctx, p, platform.BrowserTokenSecretName(p), platform.ComponentBrowserService, ns); err != nil {
 		return false, err
 	}
 	if err := r.ensureBrowserCustodySecret(ctx, p); err != nil {
@@ -55,7 +56,7 @@ func (r *SkquadPlatformReconciler) reconcileBrowserService(
 	if err := r.ensureBrowserService(ctx, p); err != nil {
 		return false, err
 	}
-	if err := r.ensureApiServerStatusRole(ctx, p, ns, browserServiceName(p)); err != nil {
+	if err := r.ensureApiServerStatusRole(ctx, p, ns, platform.BrowserServiceName(p)); err != nil {
 		return false, err
 	}
 	if err := r.ensureOperatorBrowserRole(ctx, p); err != nil {
@@ -82,12 +83,12 @@ func browserWorkloadRules() []rbacv1.PolicyRule {
 func (r *SkquadPlatformReconciler) ensureOperatorBrowserRole(
 	ctx context.Context, p *platformv1alpha1.SkquadPlatform,
 ) error {
-	ns := browserNamespaceName(p)
-	name := skquadOperatorName(p) + "-browser"
+	ns := platform.BrowserNamespaceName(p)
+	name := platform.SkquadOperatorName(p) + "-browser"
 
 	role := &rbacv1.Role{ObjectMeta: metav1.ObjectMeta{Name: name, Namespace: ns}}
 	if _, err := controllerutil.CreateOrUpdate(ctx, r.Client, role, func() error {
-		role.Labels = labelsFor(p, ComponentOperator)
+		role.Labels = platform.LabelsFor(p, platform.ComponentOperator)
 		role.Rules = browserWorkloadRules()
 		return nil
 	}); err != nil {
@@ -96,7 +97,7 @@ func (r *SkquadPlatformReconciler) ensureOperatorBrowserRole(
 
 	binding := &rbacv1.RoleBinding{ObjectMeta: metav1.ObjectMeta{Name: name, Namespace: ns}}
 	_, err := controllerutil.CreateOrUpdate(ctx, r.Client, binding, func() error {
-		binding.Labels = labelsFor(p, ComponentOperator)
+		binding.Labels = platform.LabelsFor(p, platform.ComponentOperator)
 		binding.RoleRef = rbacv1.RoleRef{
 			APIGroup: "rbac.authorization.k8s.io",
 			Kind:     "Role",
@@ -104,7 +105,7 @@ func (r *SkquadPlatformReconciler) ensureOperatorBrowserRole(
 		}
 		binding.Subjects = []rbacv1.Subject{{
 			Kind:      "ServiceAccount",
-			Name:      skquadOperatorName(p),
+			Name:      platform.SkquadOperatorName(p),
 			Namespace: p.Namespace,
 		}}
 		return nil
@@ -115,10 +116,10 @@ func (r *SkquadPlatformReconciler) ensureOperatorBrowserRole(
 func (r *SkquadPlatformReconciler) ensureBrowserCustodySecret(
 	ctx context.Context, p *platformv1alpha1.SkquadPlatform,
 ) error {
-	return r.ensureSecretOnce(ctx, p, browserMcpCustodySecretName, p.Namespace, ComponentToolGateway, true,
+	return r.ensureSecretOnce(ctx, p, platform.BrowserMcpCustodySecretName, p.Namespace, platform.ComponentToolGateway, true,
 		func() (map[string]string, error) {
 			var home corev1.Secret
-			key := types.NamespacedName{Name: browserTokenSecretName(p), Namespace: p.Namespace}
+			key := types.NamespacedName{Name: platform.BrowserTokenSecretName(p), Namespace: p.Namespace}
 			if err := r.Get(ctx, key, &home); err != nil {
 				return nil, err
 			}
@@ -133,13 +134,13 @@ func (r *SkquadPlatformReconciler) ensureBrowserCustodySecret(
 func (r *SkquadPlatformReconciler) ensureBrowserPolicies(
 	ctx context.Context, p *platformv1alpha1.SkquadPlatform,
 ) error {
-	ns := browserNamespaceName(p)
+	ns := platform.BrowserNamespaceName(p)
 
 	deny := &networkingv1.NetworkPolicy{
-		ObjectMeta: metav1.ObjectMeta{Name: browserServiceName(p) + "-default-deny", Namespace: ns},
+		ObjectMeta: metav1.ObjectMeta{Name: platform.BrowserServiceName(p) + "-default-deny", Namespace: ns},
 	}
 	if _, err := controllerutil.CreateOrUpdate(ctx, r.Client, deny, func() error {
-		deny.Labels = labelsFor(p, ComponentBrowserService)
+		deny.Labels = platform.LabelsFor(p, platform.ComponentBrowserService)
 		deny.Spec.PodSelector = metav1.LabelSelector{}
 		deny.Spec.PolicyTypes = []networkingv1.PolicyType{
 			networkingv1.PolicyTypeIngress, networkingv1.PolicyTypeEgress,
@@ -150,11 +151,11 @@ func (r *SkquadPlatformReconciler) ensureBrowserPolicies(
 	}
 
 	ingress := &networkingv1.NetworkPolicy{
-		ObjectMeta: metav1.ObjectMeta{Name: browserServiceName(p) + "-ingress", Namespace: ns},
+		ObjectMeta: metav1.ObjectMeta{Name: platform.BrowserServiceName(p) + "-ingress", Namespace: ns},
 	}
 	if _, err := controllerutil.CreateOrUpdate(ctx, r.Client, ingress, func() error {
-		ingress.Labels = labelsFor(p, ComponentBrowserService)
-		ingress.Spec.PodSelector = metav1.LabelSelector{MatchLabels: selectorFor(p, ComponentBrowserService)}
+		ingress.Labels = platform.LabelsFor(p, platform.ComponentBrowserService)
+		ingress.Spec.PodSelector = metav1.LabelSelector{MatchLabels: platform.SelectorFor(p, platform.ComponentBrowserService)}
 		ingress.Spec.PolicyTypes = []networkingv1.PolicyType{networkingv1.PolicyTypeIngress}
 		ingress.Spec.Ingress = []networkingv1.NetworkPolicyIngressRule{{
 			From: []networkingv1.NetworkPolicyPeer{{
@@ -162,7 +163,7 @@ func (r *SkquadPlatformReconciler) ensureBrowserPolicies(
 					MatchLabels: map[string]string{"kubernetes.io/metadata.name": p.Namespace},
 				},
 				PodSelector: &metav1.LabelSelector{
-					MatchLabels: map[string]string{"app.kubernetes.io/component": ComponentToolGateway},
+					MatchLabels: map[string]string{"app.kubernetes.io/component": platform.ComponentToolGateway},
 				},
 			}},
 			Ports: []networkingv1.NetworkPolicyPort{
@@ -175,12 +176,12 @@ func (r *SkquadPlatformReconciler) ensureBrowserPolicies(
 	}
 
 	egress := &networkingv1.NetworkPolicy{
-		ObjectMeta: metav1.ObjectMeta{Name: browserServiceName(p) + "-egress-via-proxy", Namespace: ns},
+		ObjectMeta: metav1.ObjectMeta{Name: platform.BrowserServiceName(p) + "-egress-via-proxy", Namespace: ns},
 	}
 	_, err := controllerutil.CreateOrUpdate(ctx, r.Client, egress, func() error {
-		egress.Labels = labelsFor(p, ComponentBrowserService)
+		egress.Labels = platform.LabelsFor(p, platform.ComponentBrowserService)
 		selector := map[string]string{}
-		for k, v := range selectorFor(p, ComponentBrowserService) {
+		for k, v := range platform.SelectorFor(p, platform.ComponentBrowserService) {
 			selector[k] = v
 		}
 		selector[browserEgressLabel] = "proxy"
@@ -204,10 +205,10 @@ func (r *SkquadPlatformReconciler) ensureBrowserPolicies(
 			{
 				To: []networkingv1.NetworkPolicyPeer{{
 					NamespaceSelector: &metav1.LabelSelector{
-						MatchLabels: map[string]string{"kubernetes.io/metadata.name": egressNamespaceName(p)},
+						MatchLabels: map[string]string{"kubernetes.io/metadata.name": platform.EgressNamespaceName(p)},
 					},
 					PodSelector: &metav1.LabelSelector{
-						MatchLabels: map[string]string{"app.kubernetes.io/component": ComponentHTTPProxy},
+						MatchLabels: map[string]string{"app.kubernetes.io/component": platform.ComponentHTTPProxy},
 					},
 				}},
 				Ports: []networkingv1.NetworkPolicyPort{
@@ -224,12 +225,12 @@ func (r *SkquadPlatformReconciler) ensureBrowserService(
 	ctx context.Context, p *platformv1alpha1.SkquadPlatform,
 ) error {
 	svc := &corev1.Service{
-		ObjectMeta: metav1.ObjectMeta{Name: browserServiceName(p), Namespace: browserNamespaceName(p)},
+		ObjectMeta: metav1.ObjectMeta{Name: platform.BrowserServiceName(p), Namespace: platform.BrowserNamespaceName(p)},
 	}
 	_, err := controllerutil.CreateOrUpdate(ctx, r.Client, svc, func() error {
-		svc.Labels = labelsFor(p, ComponentBrowserService)
+		svc.Labels = platform.LabelsFor(p, platform.ComponentBrowserService)
 		svc.Spec.Type = corev1.ServiceTypeClusterIP
-		svc.Spec.Selector = selectorFor(p, ComponentBrowserService)
+		svc.Spec.Selector = platform.SelectorFor(p, platform.ComponentBrowserService)
 		svc.Spec.Ports = []corev1.ServicePort{{
 			Name:       "http",
 			Port:       browserServicePort,
@@ -245,17 +246,17 @@ func (r *SkquadPlatformReconciler) ensureBrowserDeployment(
 	ctx context.Context, p *platformv1alpha1.SkquadPlatform,
 ) (bool, error) {
 	spec := p.Spec.Components.BrowserService
-	image := componentImage(p, repoBrowser, spec.ComponentSpec)
+	image := platform.ComponentImage(p, platform.RepoBrowser, spec.ComponentSpec)
 
 	dep := &appsv1.Deployment{
-		ObjectMeta: metav1.ObjectMeta{Name: browserServiceName(p), Namespace: browserNamespaceName(p)},
+		ObjectMeta: metav1.ObjectMeta{Name: platform.BrowserServiceName(p), Namespace: platform.BrowserNamespaceName(p)},
 	}
 	if _, err := controllerutil.CreateOrUpdate(ctx, r.Client, dep, func() error {
-		dep.Labels = labelsFor(p, ComponentBrowserService)
+		dep.Labels = platform.LabelsFor(p, platform.ComponentBrowserService)
 		dep.Spec.Replicas = ptrTo(int32(1))
 		dep.Spec.RevisionHistoryLimit = ptrTo(int32(3))
-		dep.Spec.Selector = &metav1.LabelSelector{MatchLabels: selectorFor(p, ComponentBrowserService)}
-		podLabels := labelsFor(p, ComponentBrowserService)
+		dep.Spec.Selector = &metav1.LabelSelector{MatchLabels: platform.SelectorFor(p, platform.ComponentBrowserService)}
+		podLabels := platform.LabelsFor(p, platform.ComponentBrowserService)
 		podLabels[browserEgressLabel] = "proxy"
 		dep.Spec.Template.Labels = podLabels
 		dep.Spec.Template.Spec.AutomountServiceAccountToken = ptrTo(false)
@@ -278,7 +279,7 @@ func (r *SkquadPlatformReconciler) ensureBrowserDeployment(
 		dep.Spec.Template.Spec.Containers = []corev1.Container{{
 			Name:            "browser-service",
 			Image:           image,
-			ImagePullPolicy: pullPolicy(image),
+			ImagePullPolicy: platform.PullPolicy(image),
 			Ports: []corev1.ContainerPort{{
 				Name: "http", ContainerPort: browserServicePort, Protocol: corev1.ProtocolTCP,
 			}},
@@ -286,8 +287,8 @@ func (r *SkquadPlatformReconciler) ensureBrowserDeployment(
 				{Name: "NODE_ENV", Value: "production"},
 				{Name: "PORT", Value: "8090"},
 				{Name: "POOL_SIZE", Value: "4"},
-				{Name: "BROWSER_PROXY", Value: httpProxyURL(p)},
-				secretEnv("BROWSER_INTERNAL_TOKEN", browserTokenSecretName(p), "token"),
+				{Name: "BROWSER_PROXY", Value: platform.HTTPProxyURL(p)},
+				secretEnv("BROWSER_INTERNAL_TOKEN", platform.BrowserTokenSecretName(p), "token"),
 				{Name: "HOME", Value: "/tmp"},
 			},
 			VolumeMounts: []corev1.VolumeMount{
@@ -314,25 +315,25 @@ func (r *SkquadPlatformReconciler) ensureBrowserDeployment(
 				TimeoutSeconds:      3,
 				FailureThreshold:    3,
 			},
-			Resources: withMemoryDefaults(spec.Resources, "256Mi", "3Gi"),
+			Resources: platform.WithMemoryDefaults(spec.Resources, "256Mi", "3Gi"),
 		}}
 		return nil
 	}); err != nil {
 		return false, err
 	}
 	return deploymentReadyByKey(ctx, r.Client, types.NamespacedName{
-		Name: browserServiceName(p), Namespace: browserNamespaceName(p),
+		Name: platform.BrowserServiceName(p), Namespace: platform.BrowserNamespaceName(p),
 	})
 }
 
 func (r *SkquadPlatformReconciler) removeBrowserService(
 	ctx context.Context, p *platformv1alpha1.SkquadPlatform,
 ) error {
-	if err := r.deleteOwned(ctx, p, browserMcpCustodySecretName, &corev1.Secret{}); err != nil {
+	if err := r.deleteOwned(ctx, p, platform.BrowserMcpCustodySecretName, &corev1.Secret{}); err != nil {
 		return err
 	}
-	if err := r.deleteOwned(ctx, p, browserTokenSecretName(p), &corev1.Secret{}); err != nil {
+	if err := r.deleteOwned(ctx, p, platform.BrowserTokenSecretName(p), &corev1.Secret{}); err != nil {
 		return err
 	}
-	return r.deleteQuarantineNamespace(ctx, browserNamespaceName(p))
+	return r.deleteQuarantineNamespace(ctx, platform.BrowserNamespaceName(p))
 }

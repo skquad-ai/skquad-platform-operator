@@ -32,6 +32,7 @@ import (
 	"sigs.k8s.io/controller-runtime/pkg/controller/controllerutil"
 
 	platformv1alpha1 "github.com/skquad-ai/skquad-platform-operator/api/v1alpha1"
+	"github.com/skquad-ai/skquad-platform-operator/internal/platform"
 )
 
 const httpProxyPort = 8888
@@ -43,8 +44,8 @@ var privateCIDRs = []string{
 func (r *SkquadPlatformReconciler) reconcileHTTPProxy(
 	ctx context.Context, p *platformv1alpha1.SkquadPlatform,
 ) (bool, error) {
-	ns := egressNamespaceName(p)
-	if err := r.ensureQuarantineNamespace(ctx, p, ns, ComponentHTTPProxy); err != nil {
+	ns := platform.EgressNamespaceName(p)
+	if err := r.ensureQuarantineNamespace(ctx, p, ns, platform.ComponentHTTPProxy); err != nil {
 		return false, err
 	}
 	if err := r.ensureHTTPProxyServiceAccount(ctx, p); err != nil {
@@ -72,10 +73,10 @@ func (r *SkquadPlatformReconciler) ensureHTTPProxyServiceAccount(
 	ctx context.Context, p *platformv1alpha1.SkquadPlatform,
 ) error {
 	sa := &corev1.ServiceAccount{
-		ObjectMeta: metav1.ObjectMeta{Name: httpProxyName(p), Namespace: egressNamespaceName(p)},
+		ObjectMeta: metav1.ObjectMeta{Name: platform.HTTPProxyName(p), Namespace: platform.EgressNamespaceName(p)},
 	}
 	_, err := controllerutil.CreateOrUpdate(ctx, r.Client, sa, func() error {
-		sa.Labels = labelsFor(p, ComponentHTTPProxy)
+		sa.Labels = platform.LabelsFor(p, platform.ComponentHTTPProxy)
 		sa.AutomountServiceAccountToken = ptrTo(false)
 		return nil
 	})
@@ -85,10 +86,10 @@ func (r *SkquadPlatformReconciler) ensureHTTPProxyServiceAccount(
 func (r *SkquadPlatformReconciler) ensureHTTPProxyCallers(
 	ctx context.Context, p *platformv1alpha1.SkquadPlatform,
 ) error {
-	role := &rbacv1.ClusterRole{ObjectMeta: metav1.ObjectMeta{Name: httpProxyCallersName(p)}}
-	binding := &rbacv1.ClusterRoleBinding{ObjectMeta: metav1.ObjectMeta{Name: httpProxyCallersName(p)}}
+	role := &rbacv1.ClusterRole{ObjectMeta: metav1.ObjectMeta{Name: platform.HTTPProxyCallersName(p)}}
+	binding := &rbacv1.ClusterRoleBinding{ObjectMeta: metav1.ObjectMeta{Name: platform.HTTPProxyCallersName(p)}}
 
-	if !agentEgressEnabled(p) {
+	if !platform.AgentEgressEnabled(p) {
 		if err := client.IgnoreNotFound(r.Delete(ctx, binding)); err != nil {
 			return err
 		}
@@ -96,23 +97,23 @@ func (r *SkquadPlatformReconciler) ensureHTTPProxyCallers(
 	}
 
 	if _, err := controllerutil.CreateOrUpdate(ctx, r.Client, role, func() error {
-		role.Labels = labelsFor(p, ComponentHTTPProxy)
+		role.Labels = platform.LabelsFor(p, platform.ComponentHTTPProxy)
 		role.Rules = httpProxyCallersRules()
 		return nil
 	}); err != nil {
 		return err
 	}
 	_, err := controllerutil.CreateOrUpdate(ctx, r.Client, binding, func() error {
-		binding.Labels = labelsFor(p, ComponentHTTPProxy)
+		binding.Labels = platform.LabelsFor(p, platform.ComponentHTTPProxy)
 		binding.RoleRef = rbacv1.RoleRef{
 			APIGroup: "rbac.authorization.k8s.io",
 			Kind:     "ClusterRole",
-			Name:     httpProxyCallersName(p),
+			Name:     platform.HTTPProxyCallersName(p),
 		}
 		binding.Subjects = []rbacv1.Subject{{
 			Kind:      "ServiceAccount",
-			Name:      httpProxyName(p),
-			Namespace: egressNamespaceName(p),
+			Name:      platform.HTTPProxyName(p),
+			Namespace: platform.EgressNamespaceName(p),
 		}}
 		return nil
 	})
@@ -129,13 +130,13 @@ func httpProxyCallersRules() []rbacv1.PolicyRule {
 func (r *SkquadPlatformReconciler) ensureHTTPProxyPolicies(
 	ctx context.Context, p *platformv1alpha1.SkquadPlatform,
 ) error {
-	ns := egressNamespaceName(p)
+	ns := platform.EgressNamespaceName(p)
 
 	deny := &networkingv1.NetworkPolicy{
-		ObjectMeta: metav1.ObjectMeta{Name: httpProxyName(p) + "-default-deny", Namespace: ns},
+		ObjectMeta: metav1.ObjectMeta{Name: platform.HTTPProxyName(p) + "-default-deny", Namespace: ns},
 	}
 	if _, err := controllerutil.CreateOrUpdate(ctx, r.Client, deny, func() error {
-		deny.Labels = labelsFor(p, ComponentHTTPProxy)
+		deny.Labels = platform.LabelsFor(p, platform.ComponentHTTPProxy)
 		deny.Spec.PodSelector = metav1.LabelSelector{}
 		deny.Spec.PolicyTypes = []networkingv1.PolicyType{
 			networkingv1.PolicyTypeIngress, networkingv1.PolicyTypeEgress,
@@ -148,17 +149,17 @@ func (r *SkquadPlatformReconciler) ensureHTTPProxyPolicies(
 	ingressRules := []networkingv1.NetworkPolicyIngressRule{{
 		From: []networkingv1.NetworkPolicyPeer{{
 			NamespaceSelector: &metav1.LabelSelector{
-				MatchLabels: map[string]string{"kubernetes.io/metadata.name": browserNamespaceName(p)},
+				MatchLabels: map[string]string{"kubernetes.io/metadata.name": platform.BrowserNamespaceName(p)},
 			},
 			PodSelector: &metav1.LabelSelector{
-				MatchLabels: map[string]string{"app.kubernetes.io/component": ComponentBrowserService},
+				MatchLabels: map[string]string{"app.kubernetes.io/component": platform.ComponentBrowserService},
 			},
 		}},
 		Ports: []networkingv1.NetworkPolicyPort{
 			{Protocol: ptrTo(corev1.ProtocolTCP), Port: ptrTo(intstr.FromInt32(httpProxyPort))},
 		},
 	}}
-	if agentEgressEnabled(p) {
+	if platform.AgentEgressEnabled(p) {
 		ingressRules = append(ingressRules, networkingv1.NetworkPolicyIngressRule{
 			From: []networkingv1.NetworkPolicyPeer{{
 				NamespaceSelector: &metav1.LabelSelector{
@@ -176,11 +177,11 @@ func (r *SkquadPlatformReconciler) ensureHTTPProxyPolicies(
 		})
 	}
 	ingress := &networkingv1.NetworkPolicy{
-		ObjectMeta: metav1.ObjectMeta{Name: httpProxyName(p) + "-ingress", Namespace: ns},
+		ObjectMeta: metav1.ObjectMeta{Name: platform.HTTPProxyName(p) + "-ingress", Namespace: ns},
 	}
 	if _, err := controllerutil.CreateOrUpdate(ctx, r.Client, ingress, func() error {
-		ingress.Labels = labelsFor(p, ComponentHTTPProxy)
-		ingress.Spec.PodSelector = metav1.LabelSelector{MatchLabels: selectorFor(p, ComponentHTTPProxy)}
+		ingress.Labels = platform.LabelsFor(p, platform.ComponentHTTPProxy)
+		ingress.Spec.PodSelector = metav1.LabelSelector{MatchLabels: platform.SelectorFor(p, platform.ComponentHTTPProxy)}
 		ingress.Spec.PolicyTypes = []networkingv1.PolicyType{networkingv1.PolicyTypeIngress}
 		ingress.Spec.Ingress = ingressRules
 		return nil
@@ -214,7 +215,7 @@ func (r *SkquadPlatformReconciler) ensureHTTPProxyPolicies(
 			},
 		},
 	}
-	if agentEgressEnabled(p) {
+	if platform.AgentEgressEnabled(p) {
 		for _, cidr := range clusterCIDRs(p) {
 			egressRules = append(egressRules, networkingv1.NetworkPolicyEgressRule{
 				To: []networkingv1.NetworkPolicyPeer{{IPBlock: &networkingv1.IPBlock{CIDR: cidr}}},
@@ -226,11 +227,11 @@ func (r *SkquadPlatformReconciler) ensureHTTPProxyPolicies(
 		}
 	}
 	egress := &networkingv1.NetworkPolicy{
-		ObjectMeta: metav1.ObjectMeta{Name: httpProxyName(p) + "-egress", Namespace: ns},
+		ObjectMeta: metav1.ObjectMeta{Name: platform.HTTPProxyName(p) + "-egress", Namespace: ns},
 	}
 	_, err := controllerutil.CreateOrUpdate(ctx, r.Client, egress, func() error {
-		egress.Labels = labelsFor(p, ComponentHTTPProxy)
-		egress.Spec.PodSelector = metav1.LabelSelector{MatchLabels: selectorFor(p, ComponentHTTPProxy)}
+		egress.Labels = platform.LabelsFor(p, platform.ComponentHTTPProxy)
+		egress.Spec.PodSelector = metav1.LabelSelector{MatchLabels: platform.SelectorFor(p, platform.ComponentHTTPProxy)}
 		egress.Spec.PolicyTypes = []networkingv1.PolicyType{networkingv1.PolicyTypeEgress}
 		egress.Spec.Egress = egressRules
 		return nil
@@ -242,12 +243,12 @@ func (r *SkquadPlatformReconciler) ensureHTTPProxyService(
 	ctx context.Context, p *platformv1alpha1.SkquadPlatform,
 ) error {
 	svc := &corev1.Service{
-		ObjectMeta: metav1.ObjectMeta{Name: httpProxyName(p), Namespace: egressNamespaceName(p)},
+		ObjectMeta: metav1.ObjectMeta{Name: platform.HTTPProxyName(p), Namespace: platform.EgressNamespaceName(p)},
 	}
 	_, err := controllerutil.CreateOrUpdate(ctx, r.Client, svc, func() error {
-		svc.Labels = labelsFor(p, ComponentHTTPProxy)
+		svc.Labels = platform.LabelsFor(p, platform.ComponentHTTPProxy)
 		svc.Spec.Type = corev1.ServiceTypeClusterIP
-		svc.Spec.Selector = selectorFor(p, ComponentHTTPProxy)
+		svc.Spec.Selector = platform.SelectorFor(p, platform.ComponentHTTPProxy)
 		svc.Spec.Ports = []corev1.ServicePort{{
 			Name:       "proxy",
 			Port:       httpProxyPort,
@@ -263,12 +264,12 @@ func (r *SkquadPlatformReconciler) ensureHTTPProxyBudget(
 	ctx context.Context, p *platformv1alpha1.SkquadPlatform,
 ) error {
 	budget := &policyv1.PodDisruptionBudget{
-		ObjectMeta: metav1.ObjectMeta{Name: httpProxyName(p), Namespace: egressNamespaceName(p)},
+		ObjectMeta: metav1.ObjectMeta{Name: platform.HTTPProxyName(p), Namespace: platform.EgressNamespaceName(p)},
 	}
 	_, err := controllerutil.CreateOrUpdate(ctx, r.Client, budget, func() error {
-		budget.Labels = labelsFor(p, ComponentHTTPProxy)
+		budget.Labels = platform.LabelsFor(p, platform.ComponentHTTPProxy)
 		budget.Spec.MaxUnavailable = ptrTo(intstr.FromInt32(1))
-		budget.Spec.Selector = &metav1.LabelSelector{MatchLabels: selectorFor(p, ComponentHTTPProxy)}
+		budget.Spec.Selector = &metav1.LabelSelector{MatchLabels: platform.SelectorFor(p, platform.ComponentHTTPProxy)}
 		return nil
 	})
 	return err
@@ -278,12 +279,12 @@ func (r *SkquadPlatformReconciler) ensureHTTPProxyAutoscaler(
 	ctx context.Context, p *platformv1alpha1.SkquadPlatform,
 ) error {
 	hpa := &autoscalingv2.HorizontalPodAutoscaler{
-		ObjectMeta: metav1.ObjectMeta{Name: httpProxyName(p), Namespace: egressNamespaceName(p)},
+		ObjectMeta: metav1.ObjectMeta{Name: platform.HTTPProxyName(p), Namespace: platform.EgressNamespaceName(p)},
 	}
 	_, err := controllerutil.CreateOrUpdate(ctx, r.Client, hpa, func() error {
-		hpa.Labels = labelsFor(p, ComponentHTTPProxy)
+		hpa.Labels = platform.LabelsFor(p, platform.ComponentHTTPProxy)
 		hpa.Spec.ScaleTargetRef = autoscalingv2.CrossVersionObjectReference{
-			APIVersion: "apps/v1", Kind: "Deployment", Name: httpProxyName(p),
+			APIVersion: "apps/v1", Kind: "Deployment", Name: platform.HTTPProxyName(p),
 		}
 		hpa.Spec.MinReplicas = ptrTo(int32(2))
 		hpa.Spec.MaxReplicas = 6
@@ -314,17 +315,17 @@ func (r *SkquadPlatformReconciler) ensureHTTPProxyDeployment(
 	ctx context.Context, p *platformv1alpha1.SkquadPlatform,
 ) (bool, error) {
 	spec := p.Spec.Components.AgentEgress
-	image := componentImage(p, repoHTTPProxy, spec.ComponentSpec)
+	image := platform.ComponentImage(p, platform.RepoHTTPProxy, spec.ComponentSpec)
 	callerRules := "off"
-	if agentEgressEnabled(p) {
+	if platform.AgentEgressEnabled(p) {
 		callerRules = "on"
 	}
 
 	dep := &appsv1.Deployment{
-		ObjectMeta: metav1.ObjectMeta{Name: httpProxyName(p), Namespace: egressNamespaceName(p)},
+		ObjectMeta: metav1.ObjectMeta{Name: platform.HTTPProxyName(p), Namespace: platform.EgressNamespaceName(p)},
 	}
 	if _, err := controllerutil.CreateOrUpdate(ctx, r.Client, dep, func() error {
-		dep.Labels = labelsFor(p, ComponentHTTPProxy)
+		dep.Labels = platform.LabelsFor(p, platform.ComponentHTTPProxy)
 		dep.Spec.RevisionHistoryLimit = ptrTo(int32(3))
 		dep.Spec.Strategy = appsv1.DeploymentStrategy{
 			Type: appsv1.RollingUpdateDeploymentStrategyType,
@@ -333,10 +334,10 @@ func (r *SkquadPlatformReconciler) ensureHTTPProxyDeployment(
 				MaxSurge:       ptrTo(intstr.FromInt32(1)),
 			},
 		}
-		dep.Spec.Selector = &metav1.LabelSelector{MatchLabels: selectorFor(p, ComponentHTTPProxy)}
-		dep.Spec.Template.Labels = labelsFor(p, ComponentHTTPProxy)
-		dep.Spec.Template.Spec.ServiceAccountName = httpProxyName(p)
-		dep.Spec.Template.Spec.AutomountServiceAccountToken = ptrTo(agentEgressEnabled(p))
+		dep.Spec.Selector = &metav1.LabelSelector{MatchLabels: platform.SelectorFor(p, platform.ComponentHTTPProxy)}
+		dep.Spec.Template.Labels = platform.LabelsFor(p, platform.ComponentHTTPProxy)
+		dep.Spec.Template.Spec.ServiceAccountName = platform.HTTPProxyName(p)
+		dep.Spec.Template.Spec.AutomountServiceAccountToken = ptrTo(platform.AgentEgressEnabled(p))
 		dep.Spec.Template.Spec.EnableServiceLinks = ptrTo(false)
 		dep.Spec.Template.Spec.TerminationGracePeriodSeconds = ptrTo(int64(40))
 		dep.Spec.Template.Spec.SecurityContext = &corev1.PodSecurityContext{
@@ -352,7 +353,7 @@ func (r *SkquadPlatformReconciler) ensureHTTPProxyDeployment(
 					PodAffinityTerm: corev1.PodAffinityTerm{
 						TopologyKey: "kubernetes.io/hostname",
 						LabelSelector: &metav1.LabelSelector{
-							MatchLabels: selectorFor(p, ComponentHTTPProxy),
+							MatchLabels: platform.SelectorFor(p, platform.ComponentHTTPProxy),
 						},
 					},
 				}},
@@ -363,7 +364,7 @@ func (r *SkquadPlatformReconciler) ensureHTTPProxyDeployment(
 		dep.Spec.Template.Spec.Containers = []corev1.Container{{
 			Name:            "http-proxy",
 			Image:           image,
-			ImagePullPolicy: pullPolicy(image),
+			ImagePullPolicy: platform.PullPolicy(image),
 			Ports: []corev1.ContainerPort{{
 				Name: "proxy", ContainerPort: httpProxyPort, Protocol: corev1.ProtocolTCP,
 			}},
@@ -392,27 +393,27 @@ func (r *SkquadPlatformReconciler) ensureHTTPProxyDeployment(
 			Lifecycle: &corev1.Lifecycle{
 				PreStop: &corev1.LifecycleHandler{Sleep: &corev1.SleepAction{Seconds: 3}},
 			},
-			Resources: withMemoryDefaults(spec.Resources, "64Mi", "256Mi"),
+			Resources: platform.WithMemoryDefaults(spec.Resources, "64Mi", "256Mi"),
 		}}
 		return nil
 	}); err != nil {
 		return false, err
 	}
 	return deploymentReadyByKey(ctx, r.Client, types.NamespacedName{
-		Name: httpProxyName(p), Namespace: egressNamespaceName(p),
+		Name: platform.HTTPProxyName(p), Namespace: platform.EgressNamespaceName(p),
 	})
 }
 
 func (r *SkquadPlatformReconciler) removeHTTPProxy(
 	ctx context.Context, p *platformv1alpha1.SkquadPlatform,
 ) error {
-	binding := &rbacv1.ClusterRoleBinding{ObjectMeta: metav1.ObjectMeta{Name: httpProxyCallersName(p)}}
+	binding := &rbacv1.ClusterRoleBinding{ObjectMeta: metav1.ObjectMeta{Name: platform.HTTPProxyCallersName(p)}}
 	if err := client.IgnoreNotFound(r.Delete(ctx, binding)); err != nil {
 		return err
 	}
-	role := &rbacv1.ClusterRole{ObjectMeta: metav1.ObjectMeta{Name: httpProxyCallersName(p)}}
+	role := &rbacv1.ClusterRole{ObjectMeta: metav1.ObjectMeta{Name: platform.HTTPProxyCallersName(p)}}
 	if err := client.IgnoreNotFound(r.Delete(ctx, role)); err != nil {
 		return err
 	}
-	return r.deleteQuarantineNamespace(ctx, egressNamespaceName(p))
+	return r.deleteQuarantineNamespace(ctx, platform.EgressNamespaceName(p))
 }

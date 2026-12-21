@@ -30,6 +30,7 @@ import (
 	"sigs.k8s.io/controller-runtime/pkg/controller/controllerutil"
 
 	platformv1alpha1 "github.com/skquad-ai/skquad-platform-operator/api/v1alpha1"
+	"github.com/skquad-ai/skquad-platform-operator/internal/platform"
 )
 
 const (
@@ -56,7 +57,7 @@ func (r *SkquadPlatformReconciler) reconcileFenceCanary(
 }
 
 func fenceCanaryProbeTargets(p *platformv1alpha1.SkquadPlatform) string {
-	host := fmt.Sprintf("%s.%s.svc", fenceCanaryName(p), p.Namespace)
+	host := fmt.Sprintf("%s.%s.svc", platform.FenceCanaryName(p), p.Namespace)
 	return fmt.Sprintf("%s:%d,%s:%d", host, canaryPortHTTP, host, canaryPortHTTPS)
 }
 
@@ -78,13 +79,13 @@ func (r *SkquadPlatformReconciler) ensureFenceCanaryService(
 	ctx context.Context, p *platformv1alpha1.SkquadPlatform,
 ) error {
 	svc := &corev1.Service{
-		ObjectMeta: metav1.ObjectMeta{Name: fenceCanaryName(p), Namespace: p.Namespace},
+		ObjectMeta: metav1.ObjectMeta{Name: platform.FenceCanaryName(p), Namespace: p.Namespace},
 	}
 	_, err := controllerutil.CreateOrUpdate(ctx, r.Client, svc, func() error {
-		svc.Labels = labelsFor(p, ComponentFenceCanary)
+		svc.Labels = platform.LabelsFor(p, platform.ComponentFenceCanary)
 		svc.Spec.ClusterIP = corev1.ClusterIPNone
 		svc.Spec.PublishNotReadyAddresses = false
-		svc.Spec.Selector = selectorFor(p, ComponentFenceCanary)
+		svc.Spec.Selector = platform.SelectorFor(p, platform.ComponentFenceCanary)
 		svc.Spec.Ports = []corev1.ServicePort{
 			{
 				Name:       "canary-80",
@@ -108,11 +109,11 @@ func (r *SkquadPlatformReconciler) ensureFenceCanaryPolicy(
 	ctx context.Context, p *platformv1alpha1.SkquadPlatform,
 ) error {
 	policy := &networkingv1.NetworkPolicy{
-		ObjectMeta: metav1.ObjectMeta{Name: fenceCanaryName(p) + "-ingress", Namespace: p.Namespace},
+		ObjectMeta: metav1.ObjectMeta{Name: platform.FenceCanaryName(p) + "-ingress", Namespace: p.Namespace},
 	}
 	_, err := controllerutil.CreateOrUpdate(ctx, r.Client, policy, func() error {
-		policy.Labels = labelsFor(p, ComponentFenceCanary)
-		policy.Spec.PodSelector = metav1.LabelSelector{MatchLabels: selectorFor(p, ComponentFenceCanary)}
+		policy.Labels = platform.LabelsFor(p, platform.ComponentFenceCanary)
+		policy.Spec.PodSelector = metav1.LabelSelector{MatchLabels: platform.SelectorFor(p, platform.ComponentFenceCanary)}
 		policy.Spec.PolicyTypes = []networkingv1.PolicyType{networkingv1.PolicyTypeIngress}
 		policy.Spec.Ingress = []networkingv1.NetworkPolicyIngressRule{{
 			Ports: []networkingv1.NetworkPolicyPort{
@@ -128,7 +129,7 @@ func (r *SkquadPlatformReconciler) ensureFenceCanaryPolicy(
 func (r *SkquadPlatformReconciler) ensureFenceCanaryBudget(
 	ctx context.Context, p *platformv1alpha1.SkquadPlatform,
 ) error {
-	name := fenceCanaryName(p)
+	name := platform.FenceCanaryName(p)
 	budget := &policyv1.PodDisruptionBudget{
 		ObjectMeta: metav1.ObjectMeta{Name: name, Namespace: p.Namespace},
 	}
@@ -139,9 +140,9 @@ func (r *SkquadPlatformReconciler) ensureFenceCanaryBudget(
 	}
 
 	_, err := controllerutil.CreateOrUpdate(ctx, r.Client, budget, func() error {
-		budget.Labels = labelsFor(p, ComponentFenceCanary)
+		budget.Labels = platform.LabelsFor(p, platform.ComponentFenceCanary)
 		budget.Spec.MaxUnavailable = ptrTo(intstr.FromInt32(1))
-		budget.Spec.Selector = &metav1.LabelSelector{MatchLabels: selectorFor(p, ComponentFenceCanary)}
+		budget.Spec.Selector = &metav1.LabelSelector{MatchLabels: platform.SelectorFor(p, platform.ComponentFenceCanary)}
 		return controllerutil.SetControllerReference(p, budget, r.Scheme)
 	})
 	return err
@@ -153,12 +154,12 @@ func (r *SkquadPlatformReconciler) ensureFenceCanaryDeployment(
 	drain := canaryDrain(p)
 
 	dep := &appsv1.Deployment{
-		ObjectMeta: metav1.ObjectMeta{Name: fenceCanaryName(p), Namespace: p.Namespace},
+		ObjectMeta: metav1.ObjectMeta{Name: platform.FenceCanaryName(p), Namespace: p.Namespace},
 	}
 	_, err := controllerutil.CreateOrUpdate(ctx, r.Client, dep, func() error {
-		dep.Labels = labelsFor(p, ComponentFenceCanary)
+		dep.Labels = platform.LabelsFor(p, platform.ComponentFenceCanary)
 		dep.Spec.Replicas = ptrTo(canaryReplicas(p))
-		dep.Spec.Selector = &metav1.LabelSelector{MatchLabels: selectorFor(p, ComponentFenceCanary)}
+		dep.Spec.Selector = &metav1.LabelSelector{MatchLabels: platform.SelectorFor(p, platform.ComponentFenceCanary)}
 		dep.Spec.Strategy = appsv1.DeploymentStrategy{
 			Type: appsv1.RollingUpdateDeploymentStrategyType,
 			RollingUpdate: &appsv1.RollingUpdateDeployment{
@@ -166,7 +167,7 @@ func (r *SkquadPlatformReconciler) ensureFenceCanaryDeployment(
 				MaxSurge:       ptrTo(intstr.FromInt32(1)),
 			},
 		}
-		dep.Spec.Template.Labels = labelsFor(p, ComponentFenceCanary)
+		dep.Spec.Template.Labels = platform.LabelsFor(p, platform.ComponentFenceCanary)
 		dep.Spec.Template.Spec.AutomountServiceAccountToken = ptrTo(false)
 		dep.Spec.Template.Spec.EnableServiceLinks = ptrTo(false)
 		dep.Spec.Template.Spec.TerminationGracePeriodSeconds = ptrTo(int64(drain) + 10)
@@ -178,7 +179,7 @@ func (r *SkquadPlatformReconciler) ensureFenceCanaryDeployment(
 					Weight: 100,
 					PodAffinityTerm: corev1.PodAffinityTerm{
 						TopologyKey:   "kubernetes.io/hostname",
-						LabelSelector: &metav1.LabelSelector{MatchLabels: selectorFor(p, ComponentFenceCanary)},
+						LabelSelector: &metav1.LabelSelector{MatchLabels: platform.SelectorFor(p, platform.ComponentFenceCanary)},
 					},
 				}},
 			},
@@ -195,8 +196,8 @@ func (r *SkquadPlatformReconciler) ensureFenceCanaryDeployment(
 		}
 		dep.Spec.Template.Spec.Containers = []corev1.Container{{
 			Name:            "fence-canary",
-			Image:           componentImage(p, repoToolGateway, p.Spec.Components.ToolGateway.ComponentSpec),
-			ImagePullPolicy: pullPolicy(componentImage(p, repoToolGateway, p.Spec.Components.ToolGateway.ComponentSpec)),
+			Image:           platform.ComponentImage(p, platform.RepoToolGateway, p.Spec.Components.ToolGateway.ComponentSpec),
+			ImagePullPolicy: platform.PullPolicy(platform.ComponentImage(p, platform.RepoToolGateway, p.Spec.Components.ToolGateway.ComponentSpec)),
 			Command:         []string{"skquad-fence-canary"},
 			Env: []corev1.EnvVar{
 				{Name: "SKQUAD_FENCE_CANARY_DRAIN", Value: fmt.Sprintf("%ds", drain)},
@@ -205,7 +206,7 @@ func (r *SkquadPlatformReconciler) ensureFenceCanaryDeployment(
 				{Name: "canary-80", ContainerPort: canaryPortHTTP, Protocol: corev1.ProtocolTCP},
 				{Name: "canary-443", ContainerPort: canaryPortHTTPS, Protocol: corev1.ProtocolTCP},
 			},
-			Resources: withMemoryDefaults(corev1.ResourceRequirements{}, "32Mi", "128Mi"),
+			Resources: platform.WithMemoryDefaults(corev1.ResourceRequirements{}, "32Mi", "128Mi"),
 			SecurityContext: &corev1.SecurityContext{
 				AllowPrivilegeEscalation: ptrTo(false),
 				ReadOnlyRootFilesystem:   ptrTo(true),

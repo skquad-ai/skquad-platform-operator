@@ -35,6 +35,7 @@ import (
 	"sigs.k8s.io/controller-runtime/pkg/controller/controllerutil"
 
 	platformv1alpha1 "github.com/skquad-ai/skquad-platform-operator/api/v1alpha1"
+	"github.com/skquad-ai/skquad-platform-operator/internal/platform"
 )
 
 const (
@@ -62,7 +63,7 @@ var ErrOrphanedPostgresVolume = errors.New("postgres volume exists but its crede
 func (r *SkquadPlatformReconciler) ensurePostgresSecret(
 	ctx context.Context, p *platformv1alpha1.SkquadPlatform,
 ) error {
-	key := types.NamespacedName{Name: postgresSecretName(p), Namespace: p.Namespace}
+	key := types.NamespacedName{Name: platform.PostgresSecretName(p), Namespace: p.Namespace}
 	var existing corev1.Secret
 	err := r.Get(ctx, key, &existing)
 	if err == nil {
@@ -88,7 +89,7 @@ func (r *SkquadPlatformReconciler) ensurePostgresSecret(
 		ObjectMeta: metav1.ObjectMeta{
 			Name:      key.Name,
 			Namespace: key.Namespace,
-			Labels:    labelsFor(p, ComponentPostgres),
+			Labels:    platform.LabelsFor(p, platform.ComponentPostgres),
 		},
 		Type: corev1.SecretTypeOpaque,
 		StringData: map[string]string{
@@ -96,7 +97,7 @@ func (r *SkquadPlatformReconciler) ensurePostgresSecret(
 			"username": postgresUser,
 			"password": password,
 			databaseURLKey: fmt.Sprintf("postgres://%s:%s@%s.%s.svc.cluster.local:%d/%s?sslmode=disable",
-				postgresUser, password, postgresName(p), p.Namespace, postgresPort, postgresDatabase),
+				postgresUser, password, platform.PostgresName(p), p.Namespace, postgresPort, postgresDatabase),
 		},
 	}
 	return r.Create(ctx, secret)
@@ -109,7 +110,7 @@ const databaseURLKey = "url"
 func (r *SkquadPlatformReconciler) ensureLitellmURL(
 	ctx context.Context, p *platformv1alpha1.SkquadPlatform,
 ) error {
-	key := types.NamespacedName{Name: postgresSecretName(p), Namespace: p.Namespace}
+	key := types.NamespacedName{Name: platform.PostgresSecretName(p), Namespace: p.Namespace}
 	var secret corev1.Secret
 	if err := r.Get(ctx, key, &secret); err != nil {
 		return err
@@ -131,21 +132,21 @@ func (r *SkquadPlatformReconciler) ensureLitellmURL(
 
 func litellmURL(p *platformv1alpha1.SkquadPlatform, password string) string {
 	return fmt.Sprintf("postgres://%s:%s@%s.%s.svc.cluster.local:%d/%s?sslmode=disable&schema=litellm",
-		postgresUser, password, postgresName(p), p.Namespace, postgresPort, postgresDatabase)
+		postgresUser, password, platform.PostgresName(p), p.Namespace, postgresPort, postgresDatabase)
 }
 
 func llmGatewayDatabaseRef(p *platformv1alpha1.SkquadPlatform) (name, key string) {
 	if p.Spec.Database.Mode == platformv1alpha1.DatabaseExternal {
 		return databaseSecretRef(p)
 	}
-	return postgresSecretName(p), litellmURLKey
+	return platform.PostgresSecretName(p), litellmURLKey
 }
 
 func (r *SkquadPlatformReconciler) postgresVolumeExists(
 	ctx context.Context, p *platformv1alpha1.SkquadPlatform,
 ) (bool, error) {
 	key := types.NamespacedName{
-		Name:      fmt.Sprintf("data-%s-0", postgresName(p)),
+		Name:      fmt.Sprintf("data-%s-0", platform.PostgresName(p)),
 		Namespace: p.Namespace,
 	}
 	var pvc corev1.PersistentVolumeClaim
@@ -164,13 +165,13 @@ func (r *SkquadPlatformReconciler) ensurePostgresService(
 ) error {
 	svc := &corev1.Service{
 		ObjectMeta: metav1.ObjectMeta{
-			Name:      postgresName(p),
+			Name:      platform.PostgresName(p),
 			Namespace: p.Namespace,
 		},
 	}
 	_, err := controllerutil.CreateOrUpdate(ctx, r.Client, svc, func() error {
-		svc.Labels = labelsFor(p, ComponentPostgres)
-		svc.Spec.Selector = selectorFor(p, ComponentPostgres)
+		svc.Labels = platform.LabelsFor(p, platform.ComponentPostgres)
+		svc.Spec.Selector = platform.SelectorFor(p, platform.ComponentPostgres)
 		svc.Spec.ClusterIP = corev1.ClusterIPNone
 		svc.Spec.Ports = []corev1.ServicePort{{
 			Name:       "postgres",
@@ -202,15 +203,15 @@ func (r *SkquadPlatformReconciler) ensurePostgresStatefulSet(
 
 	sts := &appsv1.StatefulSet{
 		ObjectMeta: metav1.ObjectMeta{
-			Name:      postgresName(p),
+			Name:      platform.PostgresName(p),
 			Namespace: p.Namespace,
 		},
 	}
-	secretName := postgresSecretName(p)
+	secretName := platform.PostgresSecretName(p)
 	_, err := controllerutil.CreateOrUpdate(ctx, r.Client, sts, func() error {
-		sts.Labels = labelsFor(p, ComponentPostgres)
+		sts.Labels = platform.LabelsFor(p, platform.ComponentPostgres)
 		if sts.CreationTimestamp.IsZero() {
-			sts.Spec.Selector = &metav1.LabelSelector{MatchLabels: selectorFor(p, ComponentPostgres)}
+			sts.Spec.Selector = &metav1.LabelSelector{MatchLabels: platform.SelectorFor(p, platform.ComponentPostgres)}
 			sts.Spec.VolumeClaimTemplates = []corev1.PersistentVolumeClaim{{
 				ObjectMeta: metav1.ObjectMeta{Name: "data"},
 				Spec: corev1.PersistentVolumeClaimSpec{
@@ -222,14 +223,14 @@ func (r *SkquadPlatformReconciler) ensurePostgresStatefulSet(
 				},
 			}}
 		}
-		sts.Spec.ServiceName = postgresName(p)
+		sts.Spec.ServiceName = platform.PostgresName(p)
 		sts.Spec.Replicas = ptrTo(int32(1))
-		sts.Spec.Template.Labels = labelsFor(p, ComponentPostgres)
+		sts.Spec.Template.Labels = platform.LabelsFor(p, platform.ComponentPostgres)
 		sts.Spec.Template.Spec.AutomountServiceAccountToken = ptrTo(false)
 		sts.Spec.Template.Spec.Containers = []corev1.Container{{
 			Name:            "postgres",
 			Image:           image,
-			ImagePullPolicy: pullPolicy(image),
+			ImagePullPolicy: platform.PullPolicy(image),
 			Ports: []corev1.ContainerPort{{
 				Name:          "postgres",
 				ContainerPort: postgresPort,
@@ -245,7 +246,7 @@ func (r *SkquadPlatformReconciler) ensurePostgresStatefulSet(
 				Name:      "data",
 				MountPath: "/var/lib/postgresql/data",
 			}},
-			Resources: withMemoryDefaults(bundled.Resources, "256Mi", "1Gi"),
+			Resources: platform.WithMemoryDefaults(bundled.Resources, "256Mi", "1Gi"),
 			ReadinessProbe: &corev1.Probe{
 				ProbeHandler: corev1.ProbeHandler{
 					Exec: &corev1.ExecAction{
@@ -274,7 +275,7 @@ func databaseSecretRef(p *platformv1alpha1.SkquadPlatform) (name, key string) {
 		}
 		return ref.Name, k
 	}
-	return postgresSecretName(p), databaseURLKey
+	return platform.PostgresSecretName(p), databaseURLKey
 }
 
 func (r *SkquadPlatformReconciler) externalDatabaseReady(

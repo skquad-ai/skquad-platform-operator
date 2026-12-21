@@ -33,6 +33,7 @@ import (
 	"sigs.k8s.io/controller-runtime/pkg/controller/controllerutil"
 
 	platformv1alpha1 "github.com/skquad-ai/skquad-platform-operator/api/v1alpha1"
+	"github.com/skquad-ai/skquad-platform-operator/internal/platform"
 )
 
 const (
@@ -53,13 +54,13 @@ func (r *SkquadPlatformReconciler) reconcileToolPlane(
 	if err := r.ensureToolGatewaySecret(ctx, p); err != nil {
 		return false, false, err
 	}
-	if browserServiceEnabled(p) {
-		if err := r.ensureInternalToken(ctx, p, browserTokenSecretName(p), ComponentBrowserService, ""); err != nil {
+	if platform.BrowserServiceEnabled(p) {
+		if err := r.ensureInternalToken(ctx, p, platform.BrowserTokenSecretName(p), platform.ComponentBrowserService, ""); err != nil {
 			return false, false, err
 		}
 	}
-	if terminalServiceEnabled(p) {
-		if err := r.ensureInternalToken(ctx, p, terminalTokenSecretName(p), ComponentTerminalService, ""); err != nil {
+	if platform.TerminalServiceEnabled(p) {
+		if err := r.ensureInternalToken(ctx, p, platform.TerminalTokenSecretName(p), platform.ComponentTerminalService, ""); err != nil {
 			return false, false, err
 		}
 	}
@@ -82,7 +83,7 @@ func (r *SkquadPlatformReconciler) reconcileToolPlane(
 func (r *SkquadPlatformReconciler) removeToolPlane(
 	ctx context.Context, p *platformv1alpha1.SkquadPlatform,
 ) error {
-	gw, canary := toolGatewayName(p), fenceCanaryName(p)
+	gw, canary := platform.ToolGatewayName(p), platform.FenceCanaryName(p)
 	if err := r.deleteOwned(ctx, p, gw,
 		&appsv1.Deployment{}, &corev1.Service{}, &corev1.ServiceAccount{}); err != nil {
 		return err
@@ -102,7 +103,7 @@ func (r *SkquadPlatformReconciler) removeToolPlane(
 func (r *SkquadPlatformReconciler) ensureToolGatewayServiceAccount(
 	ctx context.Context, p *platformv1alpha1.SkquadPlatform,
 ) error {
-	return r.ensureServiceAccount(ctx, p, toolGatewayName(p), ComponentToolGateway)
+	return r.ensureServiceAccount(ctx, p, platform.ToolGatewayName(p), platform.ComponentToolGateway)
 }
 
 func toolGatewayTokenRef(p *platformv1alpha1.SkquadPlatform) (name, key string) {
@@ -113,7 +114,7 @@ func toolGatewayTokenRef(p *platformv1alpha1.SkquadPlatform) (name, key string) 
 		}
 		return ref.Name, k
 	}
-	return toolGatewaySecretName(p), toolGatewayTokenKey
+	return platform.ToolGatewaySecretName(p), toolGatewayTokenKey
 }
 
 func (r *SkquadPlatformReconciler) ensureToolGatewaySecret(
@@ -123,7 +124,7 @@ func (r *SkquadPlatformReconciler) ensureToolGatewaySecret(
 		return nil
 	}
 
-	key := types.NamespacedName{Name: toolGatewaySecretName(p), Namespace: p.Namespace}
+	key := types.NamespacedName{Name: platform.ToolGatewaySecretName(p), Namespace: p.Namespace}
 	var existing corev1.Secret
 	err := r.Get(ctx, key, &existing)
 	if err == nil {
@@ -141,7 +142,7 @@ func (r *SkquadPlatformReconciler) ensureToolGatewaySecret(
 		ObjectMeta: metav1.ObjectMeta{
 			Name:      key.Name,
 			Namespace: key.Namespace,
-			Labels:    labelsFor(p, ComponentToolGateway),
+			Labels:    platform.LabelsFor(p, platform.ComponentToolGateway),
 		},
 		Type:       corev1.SecretTypeOpaque,
 		StringData: map[string]string{toolGatewayTokenKey: token},
@@ -156,12 +157,12 @@ func (r *SkquadPlatformReconciler) ensureToolGatewayService(
 	ctx context.Context, p *platformv1alpha1.SkquadPlatform,
 ) error {
 	svc := &corev1.Service{
-		ObjectMeta: metav1.ObjectMeta{Name: toolGatewayName(p), Namespace: p.Namespace},
+		ObjectMeta: metav1.ObjectMeta{Name: platform.ToolGatewayName(p), Namespace: p.Namespace},
 	}
 	_, err := controllerutil.CreateOrUpdate(ctx, r.Client, svc, func() error {
-		svc.Labels = labelsFor(p, ComponentToolGateway)
+		svc.Labels = platform.LabelsFor(p, platform.ComponentToolGateway)
 		svc.Spec.Type = corev1.ServiceTypeClusterIP
-		svc.Spec.Selector = selectorFor(p, ComponentToolGateway)
+		svc.Spec.Selector = platform.SelectorFor(p, platform.ComponentToolGateway)
 		svc.Spec.Ports = []corev1.ServicePort{{
 			Name:       "http",
 			Port:       toolGatewayPort,
@@ -177,11 +178,11 @@ func (r *SkquadPlatformReconciler) ensureToolGatewayPolicies(
 	ctx context.Context, p *platformv1alpha1.SkquadPlatform,
 ) error {
 	egress := &networkingv1.NetworkPolicy{
-		ObjectMeta: metav1.ObjectMeta{Name: toolGatewayName(p) + "-egress", Namespace: p.Namespace},
+		ObjectMeta: metav1.ObjectMeta{Name: platform.ToolGatewayName(p) + "-egress", Namespace: p.Namespace},
 	}
 	_, err := controllerutil.CreateOrUpdate(ctx, r.Client, egress, func() error {
-		egress.Labels = labelsFor(p, ComponentToolGateway)
-		egress.Spec.PodSelector = metav1.LabelSelector{MatchLabels: selectorFor(p, ComponentToolGateway)}
+		egress.Labels = platform.LabelsFor(p, platform.ComponentToolGateway)
+		egress.Spec.PodSelector = metav1.LabelSelector{MatchLabels: platform.SelectorFor(p, platform.ComponentToolGateway)}
 		egress.Spec.PolicyTypes = []networkingv1.PolicyType{networkingv1.PolicyTypeEgress}
 		rules := []networkingv1.NetworkPolicyEgressRule{
 			{
@@ -201,7 +202,7 @@ func (r *SkquadPlatformReconciler) ensureToolGatewayPolicies(
 						MatchLabels: map[string]string{"kubernetes.io/metadata.name": p.Namespace},
 					},
 					PodSelector: &metav1.LabelSelector{
-						MatchLabels: selectorFor(p, ComponentApiServer),
+						MatchLabels: platform.SelectorFor(p, platform.ComponentApiServer),
 					},
 				}},
 				Ports: []networkingv1.NetworkPolicyPort{
@@ -209,14 +210,14 @@ func (r *SkquadPlatformReconciler) ensureToolGatewayPolicies(
 				},
 			},
 		}
-		if browserServiceEnabled(p) {
+		if platform.BrowserServiceEnabled(p) {
 			rules = append(rules, networkingv1.NetworkPolicyEgressRule{
 				To: []networkingv1.NetworkPolicyPeer{{
 					NamespaceSelector: &metav1.LabelSelector{
-						MatchLabels: map[string]string{"kubernetes.io/metadata.name": browserNamespaceName(p)},
+						MatchLabels: map[string]string{"kubernetes.io/metadata.name": platform.BrowserNamespaceName(p)},
 					},
 					PodSelector: &metav1.LabelSelector{
-						MatchLabels: map[string]string{"app.kubernetes.io/component": ComponentBrowserService},
+						MatchLabels: map[string]string{"app.kubernetes.io/component": platform.ComponentBrowserService},
 					},
 				}},
 				Ports: []networkingv1.NetworkPolicyPort{
@@ -224,14 +225,14 @@ func (r *SkquadPlatformReconciler) ensureToolGatewayPolicies(
 				},
 			})
 		}
-		if terminalServiceEnabled(p) {
+		if platform.TerminalServiceEnabled(p) {
 			rules = append(rules, networkingv1.NetworkPolicyEgressRule{
 				To: []networkingv1.NetworkPolicyPeer{{
 					NamespaceSelector: &metav1.LabelSelector{
-						MatchLabels: map[string]string{"kubernetes.io/metadata.name": terminalNamespaceName(p)},
+						MatchLabels: map[string]string{"kubernetes.io/metadata.name": platform.TerminalNamespaceName(p)},
 					},
 					PodSelector: &metav1.LabelSelector{
-						MatchLabels: map[string]string{"app.kubernetes.io/component": ComponentTerminalService},
+						MatchLabels: map[string]string{"app.kubernetes.io/component": platform.ComponentTerminalService},
 					},
 				}},
 				Ports: []networkingv1.NetworkPolicyPort{
@@ -239,14 +240,14 @@ func (r *SkquadPlatformReconciler) ensureToolGatewayPolicies(
 				},
 			})
 		}
-		if k8sMcpEnabled(p) {
+		if platform.K8sMcpEnabled(p) {
 			rules = append(rules, networkingv1.NetworkPolicyEgressRule{
 				To: []networkingv1.NetworkPolicyPeer{{
 					NamespaceSelector: &metav1.LabelSelector{
 						MatchLabels: map[string]string{"kubernetes.io/metadata.name": p.Namespace},
 					},
 					PodSelector: &metav1.LabelSelector{
-						MatchLabels: selectorFor(p, ComponentK8sMcp),
+						MatchLabels: platform.SelectorFor(p, platform.ComponentK8sMcp),
 					},
 				}},
 				Ports: []networkingv1.NetworkPolicyPort{
@@ -274,11 +275,11 @@ func (r *SkquadPlatformReconciler) ensureToolGatewayPolicies(
 	}
 
 	ingress := &networkingv1.NetworkPolicy{
-		ObjectMeta: metav1.ObjectMeta{Name: toolGatewayName(p) + "-ingress", Namespace: p.Namespace},
+		ObjectMeta: metav1.ObjectMeta{Name: platform.ToolGatewayName(p) + "-ingress", Namespace: p.Namespace},
 	}
 	_, err = controllerutil.CreateOrUpdate(ctx, r.Client, ingress, func() error {
-		ingress.Labels = labelsFor(p, ComponentToolGateway)
-		ingress.Spec.PodSelector = metav1.LabelSelector{MatchLabels: selectorFor(p, ComponentToolGateway)}
+		ingress.Labels = platform.LabelsFor(p, platform.ComponentToolGateway)
+		ingress.Spec.PodSelector = metav1.LabelSelector{MatchLabels: platform.SelectorFor(p, platform.ComponentToolGateway)}
 		ingress.Spec.PolicyTypes = []networkingv1.PolicyType{networkingv1.PolicyTypeIngress}
 		ingress.Spec.Ingress = []networkingv1.NetworkPolicyIngressRule{{
 			Ports: []networkingv1.NetworkPolicyPort{
@@ -301,14 +302,14 @@ func (r *SkquadPlatformReconciler) ensureToolGatewayDeployment(
 	tokenName, tokenKey := toolGatewayTokenRef(p)
 
 	dep := &appsv1.Deployment{
-		ObjectMeta: metav1.ObjectMeta{Name: toolGatewayName(p), Namespace: p.Namespace},
+		ObjectMeta: metav1.ObjectMeta{Name: platform.ToolGatewayName(p), Namespace: p.Namespace},
 	}
 	_, err := controllerutil.CreateOrUpdate(ctx, r.Client, dep, func() error {
-		dep.Labels = labelsFor(p, ComponentToolGateway)
+		dep.Labels = platform.LabelsFor(p, platform.ComponentToolGateway)
 		dep.Spec.Replicas = replicasOrOne(spec.Replicas)
-		dep.Spec.Selector = &metav1.LabelSelector{MatchLabels: selectorFor(p, ComponentToolGateway)}
-		dep.Spec.Template.Labels = labelsFor(p, ComponentToolGateway)
-		dep.Spec.Template.Spec.ServiceAccountName = toolGatewayName(p)
+		dep.Spec.Selector = &metav1.LabelSelector{MatchLabels: platform.SelectorFor(p, platform.ComponentToolGateway)}
+		dep.Spec.Template.Labels = platform.LabelsFor(p, platform.ComponentToolGateway)
+		dep.Spec.Template.Spec.ServiceAccountName = platform.ToolGatewayName(p)
 		dep.Spec.Template.Spec.AutomountServiceAccountToken = ptrTo(false)
 		dep.Spec.Template.Spec.NodeSelector = spec.NodeSelector
 		dep.Spec.Template.Spec.Tolerations = spec.Tolerations
@@ -324,7 +325,7 @@ func (r *SkquadPlatformReconciler) ensureToolGatewayDeployment(
 				Projected: &corev1.ProjectedVolumeSource{
 					Sources: []corev1.VolumeProjection{{
 						ServiceAccountToken: &corev1.ServiceAccountTokenProjection{
-							Audience:          internalAudience(p),
+							Audience:          platform.InternalAudience(p),
 							ExpirationSeconds: ptrTo(int64(600)),
 							Path:              path.Base(cpTokenPath),
 						},
@@ -345,19 +346,19 @@ func (r *SkquadPlatformReconciler) ensureToolGatewayDeployment(
 			{Name: "SKQUAD_TOOL_GATEWAY_BOUNDARY_PROBE_REQUIRED", Value: "3"},
 			optionalSecretEnv("SKQUAD_GATEWAY_INTERNAL_TOKEN", tokenName, tokenKey),
 		}
-		if browserServiceEnabled(p) {
+		if platform.BrowserServiceEnabled(p) {
 			env = append(env,
-				optionalSecretEnv("SKQUAD_BROWSER_INTERNAL_TOKEN", browserTokenSecretName(p), "token"))
+				optionalSecretEnv("SKQUAD_BROWSER_INTERNAL_TOKEN", platform.BrowserTokenSecretName(p), "token"))
 		}
-		if terminalServiceEnabled(p) {
+		if platform.TerminalServiceEnabled(p) {
 			env = append(env,
 				corev1.EnvVar{Name: "SKQUAD_TERMINAL_SERVICE_URL", Value: terminalServiceURL(p)},
-				optionalSecretEnv("SKQUAD_TERMINAL_INTERNAL_TOKEN", terminalTokenSecretName(p), "token"))
+				optionalSecretEnv("SKQUAD_TERMINAL_INTERNAL_TOKEN", platform.TerminalTokenSecretName(p), "token"))
 		}
 		dep.Spec.Template.Spec.Containers = []corev1.Container{{
 			Name:            "tool-gateway",
-			Image:           componentImage(p, repoToolGateway, spec.ComponentSpec),
-			ImagePullPolicy: pullPolicy(componentImage(p, repoToolGateway, spec.ComponentSpec)),
+			Image:           platform.ComponentImage(p, platform.RepoToolGateway, spec.ComponentSpec),
+			ImagePullPolicy: platform.PullPolicy(platform.ComponentImage(p, platform.RepoToolGateway, spec.ComponentSpec)),
 			Ports: []corev1.ContainerPort{{
 				Name:          "http",
 				ContainerPort: toolGatewayPort,
@@ -374,7 +375,7 @@ func (r *SkquadPlatformReconciler) ensureToolGatewayDeployment(
 				ReadOnlyRootFilesystem:   ptrTo(true),
 				Capabilities:             &corev1.Capabilities{Drop: []corev1.Capability{"ALL"}},
 			},
-			Resources: withMemoryDefaults(spec.Resources, "64Mi", "256Mi"),
+			Resources: platform.WithMemoryDefaults(spec.Resources, "64Mi", "256Mi"),
 			LivenessProbe: &corev1.Probe{
 				ProbeHandler:     httpProbe("/healthz", "http"),
 				PeriodSeconds:    15,
@@ -399,10 +400,10 @@ func (r *SkquadPlatformReconciler) ensureToolGatewayDeployment(
 
 func apiServerInternalURL(p *platformv1alpha1.SkquadPlatform) string {
 	return fmt.Sprintf("http://%s.%s.svc.cluster.local:%d",
-		apiServerInternalName(p), p.Namespace, apiServerInternalPort)
+		platform.ApiServerInternalName(p), p.Namespace, apiServerInternalPort)
 }
 
 func toolGatewayURL(p *platformv1alpha1.SkquadPlatform) string {
 	return fmt.Sprintf("http://%s.%s.svc.cluster.local:%d",
-		toolGatewayName(p), p.Namespace, toolGatewayPort)
+		platform.ToolGatewayName(p), p.Namespace, toolGatewayPort)
 }

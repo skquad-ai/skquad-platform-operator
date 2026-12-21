@@ -21,6 +21,7 @@ import (
 	. "github.com/onsi/gomega"
 
 	platformv1alpha1 "github.com/skquad-ai/skquad-platform-operator/api/v1alpha1"
+	"github.com/skquad-ai/skquad-platform-operator/internal/platform"
 )
 
 var _ = Describe("Profiles", func() {
@@ -32,88 +33,88 @@ var _ = Describe("Profiles", func() {
 
 	It("keeps the console but no tool plane at minimal, so any CNI will do", func() {
 		p := withProfile(platformv1alpha1.ProfileMinimal)
-		Expect(webConsoleEnabled(p)).To(BeTrue())
-		Expect(toolPlaneEnabled(p)).To(BeFalse())
-		Expect(embedderEnabled(p)).To(BeFalse())
-		Expect(browserServiceEnabled(p)).To(BeFalse())
-		Expect(terminalServiceEnabled(p)).To(BeFalse())
-		Expect(agentEgressEnabled(p)).To(BeFalse())
+		Expect(platform.WebConsoleEnabled(p)).To(BeTrue())
+		Expect(platform.ToolPlaneEnabled(p)).To(BeFalse())
+		Expect(platform.EmbedderEnabled(p)).To(BeFalse())
+		Expect(platform.BrowserServiceEnabled(p)).To(BeFalse())
+		Expect(platform.TerminalServiceEnabled(p)).To(BeFalse())
+		Expect(platform.AgentEgressEnabled(p)).To(BeFalse())
 	})
 
 	It("adds the tool plane, embedder, browser and terminal at standard", func() {
 		p := withProfile(platformv1alpha1.ProfileStandard)
-		Expect(webConsoleEnabled(p)).To(BeTrue())
-		Expect(toolPlaneEnabled(p)).To(BeTrue())
-		Expect(embedderEnabled(p)).To(BeTrue())
-		Expect(browserServiceEnabled(p)).To(BeTrue())
-		Expect(terminalServiceEnabled(p)).To(BeTrue())
-		Expect(httpProxyEnabled(p)).To(BeTrue())
+		Expect(platform.WebConsoleEnabled(p)).To(BeTrue())
+		Expect(platform.ToolPlaneEnabled(p)).To(BeTrue())
+		Expect(platform.EmbedderEnabled(p)).To(BeTrue())
+		Expect(platform.BrowserServiceEnabled(p)).To(BeTrue())
+		Expect(platform.TerminalServiceEnabled(p)).To(BeTrue())
+		Expect(platform.HTTPProxyEnabled(p)).To(BeTrue())
 	})
 
 	It("holds agent egress until the spoof drill is recorded", func() {
 		p := withProfile(platformv1alpha1.ProfileStandard)
-		Expect(agentEgressEnabled(p)).To(BeFalse())
+		Expect(platform.AgentEgressEnabled(p)).To(BeFalse())
 
 		p.Spec.Components.AgentEgress.SpoofDrillPassedOn = "2026-12-21"
-		Expect(agentEgressEnabled(p)).To(BeTrue())
+		Expect(platform.AgentEgressEnabled(p)).To(BeTrue())
 
 		minimal := withProfile(platformv1alpha1.ProfileMinimal)
 		minimal.Spec.Components.AgentEgress.SpoofDrillPassedOn = "2026-12-21"
-		Expect(agentEgressEnabled(minimal)).To(BeFalse())
+		Expect(platform.AgentEgressEnabled(minimal)).To(BeFalse())
 	})
 
 	It("holds k8s-mcp until a scope names what it may touch", func() {
 		p := withProfile(platformv1alpha1.ProfileStandard)
-		Expect(k8sMcpEnabled(p)).To(BeFalse())
+		Expect(platform.K8sMcpEnabled(p)).To(BeFalse())
 
 		p.Spec.Components.K8sMcp.Namespaces = []string{"demo"}
-		Expect(k8sMcpEnabled(p)).To(BeTrue())
+		Expect(platform.K8sMcpEnabled(p)).To(BeTrue())
 
 		argoOnly := withProfile(platformv1alpha1.ProfileStandard)
 		argoOnly.Spec.Components.K8sMcp.ArgoCDApps = []string{"demo-app"}
-		Expect(k8sMcpEnabled(argoOnly)).To(BeTrue())
+		Expect(platform.K8sMcpEnabled(argoOnly)).To(BeTrue())
 
 		minimal := withProfile(platformv1alpha1.ProfileMinimal)
 		minimal.Spec.Components.K8sMcp.Namespaces = []string{"demo"}
-		Expect(k8sMcpEnabled(minimal)).To(BeFalse())
+		Expect(platform.K8sMcpEnabled(minimal)).To(BeFalse())
 	})
 
 	It("still turns a quarantined service on by its own switch", func() {
 		p := withProfile(platformv1alpha1.ProfileMinimal)
 		p.Spec.Components.AgentEgress.Enabled = ptrTo(true)
 		p.Spec.Components.AgentEgress.SpoofDrillPassedOn = "2026-12-21"
-		Expect(agentEgressEnabled(p)).To(BeTrue())
-		Expect(httpProxyEnabled(p)).To(BeTrue())
+		Expect(platform.AgentEgressEnabled(p)).To(BeTrue())
+		Expect(platform.HTTPProxyEnabled(p)).To(BeTrue())
 
 		off := withProfile(platformv1alpha1.ProfileStandard)
 		off.Spec.Components.BrowserService.Enabled = ptrTo(false)
 		off.Spec.Components.TerminalService.Enabled = ptrTo(false)
-		Expect(browserServiceEnabled(off)).To(BeFalse())
-		Expect(terminalServiceEnabled(off)).To(BeFalse())
-		Expect(httpProxyEnabled(off)).To(BeFalse())
+		Expect(platform.BrowserServiceEnabled(off)).To(BeFalse())
+		Expect(platform.TerminalServiceEnabled(off)).To(BeFalse())
+		Expect(platform.HTTPProxyEnabled(off)).To(BeFalse())
 	})
 
 	It("lets a component override the profile in both directions", func() {
 		off := withProfile(platformv1alpha1.ProfileStandard)
 		off.Spec.Components.Embedder.Enabled = ptrTo(false)
-		Expect(embedderEnabled(off)).To(BeFalse())
-		Expect(webConsoleEnabled(off)).To(BeTrue())
+		Expect(platform.EmbedderEnabled(off)).To(BeFalse())
+		Expect(platform.WebConsoleEnabled(off)).To(BeTrue())
 
 		on := withProfile(platformv1alpha1.ProfileMinimal)
 		on.Spec.Components.ToolGateway.Enabled = ptrTo(true)
-		Expect(toolPlaneEnabled(on)).To(BeTrue())
-		Expect(embedderEnabled(on)).To(BeFalse())
+		Expect(platform.ToolPlaneEnabled(on)).To(BeTrue())
+		Expect(platform.EmbedderEnabled(on)).To(BeFalse())
 
 		noUI := withProfile(platformv1alpha1.ProfileMinimal)
 		noUI.Spec.Components.WebConsole.Enabled = ptrTo(false)
-		Expect(webConsoleEnabled(noUI)).To(BeFalse())
+		Expect(platform.WebConsoleEnabled(noUI)).To(BeFalse())
 	})
 
 	It("treats an unset profile as standard", func() {
 		p := validPlatform("prof")
 		p.Spec.Profile = ""
-		Expect(webConsoleEnabled(p)).To(BeTrue())
-		Expect(toolPlaneEnabled(p)).To(BeTrue())
-		Expect(browserServiceEnabled(p)).To(BeTrue())
+		Expect(platform.WebConsoleEnabled(p)).To(BeTrue())
+		Expect(platform.ToolPlaneEnabled(p)).To(BeTrue())
+		Expect(platform.BrowserServiceEnabled(p)).To(BeTrue())
 	})
 })

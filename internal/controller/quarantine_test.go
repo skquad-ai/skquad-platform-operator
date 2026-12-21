@@ -31,6 +31,7 @@ import (
 	"k8s.io/apimachinery/pkg/types"
 
 	platformv1alpha1 "github.com/skquad-ai/skquad-platform-operator/api/v1alpha1"
+	"github.com/skquad-ai/skquad-platform-operator/internal/platform"
 )
 
 func markDeploymentReadyAt(ctx context.Context, namespace, name string) {
@@ -152,7 +153,7 @@ var _ = Describe("The quarantined extras", Ordered, func() {
 		var home, mirror, custody corev1.Secret
 		Expect(k8sClient.Get(ctx, at(ns, name+"-browser-service-internal-token"), &home)).To(Succeed())
 		Expect(k8sClient.Get(ctx, at(browserNS, name+"-browser-service-internal-token"), &mirror)).To(Succeed())
-		Expect(k8sClient.Get(ctx, at(ns, browserMcpCustodySecretName), &custody)).To(Succeed())
+		Expect(k8sClient.Get(ctx, at(ns, platform.BrowserMcpCustodySecretName), &custody)).To(Succeed())
 		Expect(home.Data["token"]).NotTo(BeEmpty())
 		Expect(mirror.Data["token"]).To(Equal(home.Data["token"]))
 		Expect(custody.Data["token"]).To(Equal(home.Data["token"]))

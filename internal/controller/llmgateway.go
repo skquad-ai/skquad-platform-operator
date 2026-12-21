@@ -31,6 +31,7 @@ import (
 	"sigs.k8s.io/controller-runtime/pkg/controller/controllerutil"
 
 	platformv1alpha1 "github.com/skquad-ai/skquad-platform-operator/api/v1alpha1"
+	"github.com/skquad-ai/skquad-platform-operator/internal/platform"
 )
 
 const (
@@ -84,7 +85,7 @@ func masterKeySecretRef(p *platformv1alpha1.SkquadPlatform) (name, key string) {
 		}
 		return ref.Name, k
 	}
-	return llmGatewaySecretName(p), llmGatewayMasterKeyID
+	return platform.LlmGatewaySecretName(p), llmGatewayMasterKeyID
 }
 
 func (r *SkquadPlatformReconciler) ensureLlmGatewaySecret(
@@ -94,7 +95,7 @@ func (r *SkquadPlatformReconciler) ensureLlmGatewaySecret(
 		return nil
 	}
 
-	key := types.NamespacedName{Name: llmGatewaySecretName(p), Namespace: p.Namespace}
+	key := types.NamespacedName{Name: platform.LlmGatewaySecretName(p), Namespace: p.Namespace}
 	var existing corev1.Secret
 	err := r.Get(ctx, key, &existing)
 	if err == nil {
@@ -120,7 +121,7 @@ func (r *SkquadPlatformReconciler) ensureLlmGatewaySecret(
 		ObjectMeta: metav1.ObjectMeta{
 			Name:      key.Name,
 			Namespace: key.Namespace,
-			Labels:    labelsFor(p, ComponentLlmGateway),
+			Labels:    platform.LabelsFor(p, platform.ComponentLlmGateway),
 		},
 		Type:       corev1.SecretTypeOpaque,
 		StringData: map[string]string{llmGatewayMasterKeyID: "sk-" + generated},
@@ -138,7 +139,7 @@ func (r *SkquadPlatformReconciler) gatewayKeyWasIssued(
 		return false, nil
 	}
 	var secret corev1.Secret
-	err := r.Get(ctx, types.NamespacedName{Name: postgresSecretName(p), Namespace: p.Namespace}, &secret)
+	err := r.Get(ctx, types.NamespacedName{Name: platform.PostgresSecretName(p), Namespace: p.Namespace}, &secret)
 	if apierrors.IsNotFound(err) {
 		return false, nil
 	}
@@ -155,7 +156,7 @@ func (r *SkquadPlatformReconciler) markGatewayKeyIssued(
 		return nil
 	}
 	var secret corev1.Secret
-	key := types.NamespacedName{Name: postgresSecretName(p), Namespace: p.Namespace}
+	key := types.NamespacedName{Name: platform.PostgresSecretName(p), Namespace: p.Namespace}
 	if err := r.Get(ctx, key, &secret); err != nil {
 		return err
 	}
@@ -175,12 +176,12 @@ func (r *SkquadPlatformReconciler) ensureLlmGatewayConfig(
 ) error {
 	cm := &corev1.ConfigMap{
 		ObjectMeta: metav1.ObjectMeta{
-			Name:      llmGatewayName(p),
+			Name:      platform.LlmGatewayName(p),
 			Namespace: p.Namespace,
 		},
 	}
 	_, err := controllerutil.CreateOrUpdate(ctx, r.Client, cm, func() error {
-		cm.Labels = labelsFor(p, ComponentLlmGateway)
+		cm.Labels = platform.LabelsFor(p, platform.ComponentLlmGateway)
 		cm.Data = map[string]string{"config.yaml": llmGatewayConfig}
 		return controllerutil.SetControllerReference(p, cm, r.Scheme)
 	})
@@ -192,14 +193,14 @@ func (r *SkquadPlatformReconciler) ensureLlmGatewayService(
 ) error {
 	svc := &corev1.Service{
 		ObjectMeta: metav1.ObjectMeta{
-			Name:      llmGatewayName(p),
+			Name:      platform.LlmGatewayName(p),
 			Namespace: p.Namespace,
 		},
 	}
 	_, err := controllerutil.CreateOrUpdate(ctx, r.Client, svc, func() error {
-		svc.Labels = labelsFor(p, ComponentLlmGateway)
+		svc.Labels = platform.LabelsFor(p, platform.ComponentLlmGateway)
 		svc.Spec.Type = corev1.ServiceTypeClusterIP
-		svc.Spec.Selector = selectorFor(p, ComponentLlmGateway)
+		svc.Spec.Selector = platform.SelectorFor(p, platform.ComponentLlmGateway)
 		svc.Spec.Ports = []corev1.ServicePort{{
 			Name:       "http",
 			Port:       llmGatewayPort,
@@ -220,15 +221,15 @@ func (r *SkquadPlatformReconciler) ensureLlmGatewayDeployment(
 
 	dep := &appsv1.Deployment{
 		ObjectMeta: metav1.ObjectMeta{
-			Name:      llmGatewayName(p),
+			Name:      platform.LlmGatewayName(p),
 			Namespace: p.Namespace,
 		},
 	}
 	_, err := controllerutil.CreateOrUpdate(ctx, r.Client, dep, func() error {
-		dep.Labels = labelsFor(p, ComponentLlmGateway)
+		dep.Labels = platform.LabelsFor(p, platform.ComponentLlmGateway)
 		dep.Spec.Replicas = replicasOrOne(spec.Replicas)
-		dep.Spec.Selector = &metav1.LabelSelector{MatchLabels: selectorFor(p, ComponentLlmGateway)}
-		dep.Spec.Template.Labels = labelsFor(p, ComponentLlmGateway)
+		dep.Spec.Selector = &metav1.LabelSelector{MatchLabels: platform.SelectorFor(p, platform.ComponentLlmGateway)}
+		dep.Spec.Template.Labels = platform.LabelsFor(p, platform.ComponentLlmGateway)
 		dep.Spec.Template.Spec.AutomountServiceAccountToken = ptrTo(false)
 		dep.Spec.Template.Spec.NodeSelector = spec.NodeSelector
 		dep.Spec.Template.Spec.Tolerations = spec.Tolerations
@@ -236,14 +237,14 @@ func (r *SkquadPlatformReconciler) ensureLlmGatewayDeployment(
 			Name: "config",
 			VolumeSource: corev1.VolumeSource{
 				ConfigMap: &corev1.ConfigMapVolumeSource{
-					LocalObjectReference: corev1.LocalObjectReference{Name: llmGatewayName(p)},
+					LocalObjectReference: corev1.LocalObjectReference{Name: platform.LlmGatewayName(p)},
 				},
 			},
 		}}
 		dep.Spec.Template.Spec.Containers = []corev1.Container{{
 			Name:            "llm-gateway",
-			Image:           componentImage(p, repoLlmGateway, spec.ComponentSpec),
-			ImagePullPolicy: pullPolicy(componentImage(p, repoLlmGateway, spec.ComponentSpec)),
+			Image:           platform.ComponentImage(p, platform.RepoLlmGateway, spec.ComponentSpec),
+			ImagePullPolicy: platform.PullPolicy(platform.ComponentImage(p, platform.RepoLlmGateway, spec.ComponentSpec)),
 			Args: []string{
 				"--config", "/etc/skquad/llm-gateway/config.yaml",
 				"--port", fmt.Sprint(llmGatewayPort),
@@ -258,14 +259,14 @@ func (r *SkquadPlatformReconciler) ensureLlmGatewayDeployment(
 				secretEnv("SKQUAD_GATEWAY_CALLBACK_TOKEN", masterKeyName, masterKeyKey),
 				secretEnv("DATABASE_URL", dbName, dbKey),
 				{Name: "LITELLM_MIGRATION_DIR", Value: llmGatewayMigrationDir},
-				{Name: envControlPlaneURL, Value: apiServerURL(p)},
+				{Name: platform.EnvControlPlaneURL, Value: apiServerURL(p)},
 			},
 			VolumeMounts: []corev1.VolumeMount{{
 				Name:      "config",
 				MountPath: "/etc/skquad/llm-gateway",
 				ReadOnly:  true,
 			}},
-			Resources: withMemoryDefaults(spec.Resources, "512Mi", "2Gi"),
+			Resources: platform.WithMemoryDefaults(spec.Resources, "512Mi", "2Gi"),
 			StartupProbe: &corev1.Probe{
 				ProbeHandler:     httpProbe("/health/liveliness", "http"),
 				FailureThreshold: 60,
@@ -295,5 +296,5 @@ func (r *SkquadPlatformReconciler) ensureLlmGatewayDeployment(
 }
 
 func llmGatewayURL(p *platformv1alpha1.SkquadPlatform) string {
-	return fmt.Sprintf("http://%s.%s.svc.cluster.local:%d", llmGatewayName(p), p.Namespace, llmGatewayPort)
+	return fmt.Sprintf("http://%s.%s.svc.cluster.local:%d", platform.LlmGatewayName(p), p.Namespace, llmGatewayPort)
 }

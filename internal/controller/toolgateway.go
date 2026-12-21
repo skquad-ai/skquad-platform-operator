@@ -287,7 +287,7 @@ func (r *SkquadPlatformReconciler) ensureToolGatewayDeployment(
 				ReadOnlyRootFilesystem:   ptrTo(true),
 				Capabilities:             &corev1.Capabilities{Drop: []corev1.Capability{"ALL"}},
 			},
-			Resources: spec.Resources,
+			Resources: withMemoryDefaults(spec.Resources, "64Mi", "256Mi"),
 			LivenessProbe: &corev1.Probe{
 				ProbeHandler:     httpProbe("/healthz", "http"),
 				PeriodSeconds:    15,

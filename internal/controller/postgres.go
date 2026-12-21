@@ -245,7 +245,7 @@ func (r *SkquadPlatformReconciler) ensurePostgresStatefulSet(
 				Name:      "data",
 				MountPath: "/var/lib/postgresql/data",
 			}},
-			Resources: bundled.Resources,
+			Resources: withMemoryDefaults(bundled.Resources, "256Mi", "1Gi"),
 			ReadinessProbe: &corev1.Probe{
 				ProbeHandler: corev1.ProbeHandler{
 					Exec: &corev1.ExecAction{

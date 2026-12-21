@@ -265,7 +265,7 @@ func (r *SkquadPlatformReconciler) ensureLlmGatewayDeployment(
 				MountPath: "/etc/skquad/llm-gateway",
 				ReadOnly:  true,
 			}},
-			Resources: spec.Resources,
+			Resources: withMemoryDefaults(spec.Resources, "256Mi", "1Gi"),
 			StartupProbe: &corev1.Probe{
 				ProbeHandler:     httpProbe("/health/liveliness", "http"),
 				FailureThreshold: 60,

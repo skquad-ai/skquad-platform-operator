@@ -116,7 +116,7 @@ func (r *SkquadPlatformReconciler) reconcileEmbedder(
 				Protocol:      corev1.ProtocolTCP,
 			}},
 			VolumeMounts: []corev1.VolumeMount{{Name: "tmp", MountPath: "/tmp"}},
-			Resources:    spec.Resources,
+			Resources:    withMemoryDefaults(spec.Resources, "1Gi", "4Gi"),
 			ReadinessProbe: &corev1.Probe{
 				ProbeHandler:        httpProbe("/health", "http"),
 				InitialDelaySeconds: 5,
@@ -196,7 +196,7 @@ func (r *SkquadPlatformReconciler) reconcileWebConsole(
 				Name:      "next-image-cache",
 				MountPath: "/app/.next/cache",
 			}},
-			Resources: spec.Resources,
+			Resources: withMemoryDefaults(spec.Resources, "128Mi", "512Mi"),
 		}}
 		return controllerutil.SetControllerReference(p, dep, r.Scheme)
 	}); err != nil {

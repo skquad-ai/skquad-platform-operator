@@ -177,6 +177,12 @@ spec:
     mode: Bundled
 ```
 
+Every component gets a default memory request and limit (the embedder the
+largest, at 1Gi/4Gi, because it holds its model in RAM), so the pods pass
+cluster policies that require limits. Set
+`spec.components.<name>.resources` to size a component yourself; whatever
+you set there wins, and the defaults only fill what you leave open.
+
 See [`config/samples/`](config/samples/) for more, and
 [`api/v1alpha1/`](api/v1alpha1/skquadplatform_types.go) for every field.
 

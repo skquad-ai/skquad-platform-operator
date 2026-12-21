@@ -319,7 +319,7 @@ func (r *SkquadPlatformReconciler) ensureApiServerDeployment(
 				},
 			}},
 			Env:       r.apiServerEnv(p),
-			Resources: spec.Resources,
+			Resources: withMemoryDefaults(spec.Resources, "128Mi", "512Mi"),
 			LivenessProbe: &corev1.Probe{
 				ProbeHandler:        httpProbe("/healthz", "http"),
 				InitialDelaySeconds: 10,

@@ -1051,15 +1051,17 @@ spec:
                           type: string
                         type: object
                       recording:
-                        default: {}
-                        description: Recording names the S3-compatible store session
-                          recordings stream to.
+                        description: |-
+                          Recording names the S3-compatible store session recordings stream to.
+                          Unset, sessions are not recorded: the service refuses to start with a
+                          store named but no credentials, so recording stays off until both are
+                          in place.
                         properties:
                           bucket:
                             default: skquad-terminal-recordings
                             type: string
                           endpoint:
-                            default: http://minio.minio.svc.cluster.local:9000
+                            description: Endpoint of the store, e.g. http://minio.minio.svc.cluster.local:9000.
                             type: string
                           namespace:
                             default: minio
@@ -1068,6 +1070,8 @@ spec:
                             type: string
                           port:
                             default: 9000
+                            description: Port the store listens on, for the egress
+                              NetworkPolicy.
                             format: int32
                             type: integer
                         type: object

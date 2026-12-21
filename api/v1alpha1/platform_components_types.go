@@ -52,7 +52,9 @@ type TerminalServiceSpec struct {
 	SSHEgressNetworks []string `json:"sshEgressNetworks,omitempty"`
 
 	// Recording names the S3-compatible store session recordings stream to.
-	// +kubebuilder:default={}
+	// Unset, sessions are not recorded: the service refuses to start with a
+	// store named but no credentials, so recording stays off until both are
+	// in place.
 	// +optional
 	Recording TerminalRecordingSpec `json:"recording,omitempty"`
 }
@@ -61,7 +63,7 @@ type TerminalServiceSpec struct {
 // store. The credentials live in a Secret the operator creates empty in the
 // terminal namespace; fill in its access-key and secret-key after install.
 type TerminalRecordingSpec struct {
-	// +kubebuilder:default="http://minio.minio.svc.cluster.local:9000"
+	// Endpoint of the store, e.g. http://minio.minio.svc.cluster.local:9000.
 	// +optional
 	Endpoint string `json:"endpoint,omitempty"`
 
@@ -70,6 +72,7 @@ type TerminalRecordingSpec struct {
 	// +optional
 	Namespace string `json:"namespace,omitempty"`
 
+	// Port the store listens on, for the egress NetworkPolicy.
 	// +kubebuilder:default=9000
 	// +optional
 	Port int32 `json:"port,omitempty"`

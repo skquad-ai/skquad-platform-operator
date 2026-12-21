@@ -103,12 +103,12 @@ Two of those hold back until you decide something only you can check:
       argoCDApps: [demo-app]
   ```
 
-The terminal service streams session recordings to S3-compatible storage,
-`spec.components.terminalService.recording` says where (MinIO at
-`minio.minio` by default), and the credentials Secret
-(`<name>-terminal-service-recording` in the terminal namespace) is created
-empty for you to fill in. `sshEgressNetworks` lists the CIDRs sessions may
-SSH into; empty reaches nothing.
+The terminal service can stream session recordings to S3-compatible
+storage: set `spec.components.terminalService.recording.endpoint` (and
+`namespace`, for the NetworkPolicy), then fill in the credentials Secret
+the operator creates empty in the terminal namespace. Unset, sessions are
+not recorded. `sshEgressNetworks` lists the CIDRs sessions may SSH into;
+empty reaches nothing.
 
 ## Getting started
 

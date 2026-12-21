@@ -59,11 +59,13 @@ func (r *SkquadPlatformReconciler) reconcileTerminalService(
 	if err := r.ensureStepCAPasswords(ctx, p); err != nil {
 		return false, err
 	}
-	if err := r.ensureSecretOnce(ctx, p, terminalRecordingSecretName(p), ns, ComponentTerminalService, false,
-		func() (map[string]string, error) {
-			return map[string]string{"access-key": "", "secret-key": ""}, nil
-		}); err != nil {
-		return false, err
+	if recordingEnabled(p) {
+		if err := r.ensureSecretOnce(ctx, p, terminalRecordingSecretName(p), ns, ComponentTerminalService, false,
+			func() (map[string]string, error) {
+				return map[string]string{"access-key": "", "secret-key": ""}, nil
+			}); err != nil {
+			return false, err
+		}
 	}
 	if err := r.ensureStepCAData(ctx, p); err != nil {
 		return false, err
@@ -179,11 +181,6 @@ func (r *SkquadPlatformReconciler) ensureTerminalPolicies(
 		return err
 	}
 
-	recording := p.Spec.Components.TerminalService.Recording
-	recordingPort := recording.Port
-	if recordingPort == 0 {
-		recordingPort = 9000
-	}
 	egressRules := []networkingv1.NetworkPolicyEgressRule{
 		{
 			To: []networkingv1.NetworkPolicyPeer{{
@@ -193,16 +190,6 @@ func (r *SkquadPlatformReconciler) ensureTerminalPolicies(
 			}},
 			Ports: []networkingv1.NetworkPolicyPort{
 				{Protocol: ptrTo(corev1.ProtocolTCP), Port: ptrTo(intstr.FromInt32(stepCAPort))},
-			},
-		},
-		{
-			To: []networkingv1.NetworkPolicyPeer{{
-				NamespaceSelector: &metav1.LabelSelector{
-					MatchLabels: map[string]string{"kubernetes.io/metadata.name": recordingNamespace(p)},
-				},
-			}},
-			Ports: []networkingv1.NetworkPolicyPort{
-				{Protocol: ptrTo(corev1.ProtocolTCP), Port: ptrTo(intstr.FromInt32(recordingPort))},
 			},
 		},
 		{
@@ -219,6 +206,22 @@ func (r *SkquadPlatformReconciler) ensureTerminalPolicies(
 				{Protocol: ptrTo(corev1.ProtocolTCP), Port: ptrTo(intstr.FromInt32(53))},
 			},
 		},
+	}
+	if recordingEnabled(p) {
+		recordingPort := p.Spec.Components.TerminalService.Recording.Port
+		if recordingPort == 0 {
+			recordingPort = 9000
+		}
+		egressRules = append(egressRules, networkingv1.NetworkPolicyEgressRule{
+			To: []networkingv1.NetworkPolicyPeer{{
+				NamespaceSelector: &metav1.LabelSelector{
+					MatchLabels: map[string]string{"kubernetes.io/metadata.name": recordingNamespace(p)},
+				},
+			}},
+			Ports: []networkingv1.NetworkPolicyPort{
+				{Protocol: ptrTo(corev1.ProtocolTCP), Port: ptrTo(intstr.FromInt32(recordingPort))},
+			},
+		})
 	}
 	if networks := p.Spec.Components.TerminalService.SSHEgressNetworks; len(networks) > 0 {
 		peers := make([]networkingv1.NetworkPolicyPeer, 0, len(networks))
@@ -267,6 +270,10 @@ func (r *SkquadPlatformReconciler) ensureTerminalPolicies(
 		return nil
 	})
 	return err
+}
+
+func recordingEnabled(p *platformv1alpha1.SkquadPlatform) bool {
+	return p.Spec.Components.TerminalService.Recording.Endpoint != ""
 }
 
 func recordingNamespace(p *platformv1alpha1.SkquadPlatform) string {
@@ -446,15 +453,31 @@ func (r *SkquadPlatformReconciler) ensureTerminalDeployment(
 ) (bool, error) {
 	spec := p.Spec.Components.TerminalService
 	image := componentImage(p, repoTerminal, spec.ComponentSpec)
-	recording := spec.Recording
-	endpoint := recording.Endpoint
-	if endpoint == "" {
-		endpoint = "http://minio.minio.svc.cluster.local:9000"
+
+	env := []corev1.EnvVar{
+		{Name: "SKQUAD_TERMINAL_PORT", Value: "8091"},
+		secretEnv("SKQUAD_TERMINAL_INTERNAL_TOKEN", terminalTokenSecretName(p), "token"),
+		{Name: "SKQUAD_STEP_CA_URL", Value: stepCAURL(p)},
+		{Name: "SKQUAD_STEP_CA_PROVISIONER", Value: stepCAProvisioner},
+		{Name: "SKQUAD_STEP_CA_PROVISIONER_PASSWORD_FILE", Value: "/secrets/step/provisioner-password.txt"},
 	}
-	bucket := recording.Bucket
-	if bucket == "" {
-		bucket = "skquad-terminal-recordings"
+	if recordingEnabled(p) {
+		bucket := spec.Recording.Bucket
+		if bucket == "" {
+			bucket = "skquad-terminal-recordings"
+		}
+		env = append(env,
+			corev1.EnvVar{Name: "SKQUAD_RECORDING_S3_ENDPOINT", Value: spec.Recording.Endpoint},
+			corev1.EnvVar{Name: "SKQUAD_RECORDING_S3_BUCKET", Value: bucket},
+			secretEnv("SKQUAD_RECORDING_S3_ACCESS_KEY", terminalRecordingSecretName(p), "access-key"),
+			secretEnv("SKQUAD_RECORDING_S3_SECRET_KEY", terminalRecordingSecretName(p), "secret-key"),
+			corev1.EnvVar{Name: "SKQUAD_RECORDING_S3_FORCE_PATH_STYLE", Value: "true"},
+		)
 	}
+	env = append(env,
+		corev1.EnvVar{Name: "SKQUAD_TERMINAL_MAX_SESSIONS", Value: "8"},
+		corev1.EnvVar{Name: "SKQUAD_TERMINAL_SESSION_IDLE_TIMEOUT_SECONDS", Value: "1800"},
+	)
 
 	dep := &appsv1.Deployment{
 		ObjectMeta: metav1.ObjectMeta{Name: terminalServiceName(p), Namespace: terminalNamespaceName(p)},
@@ -489,20 +512,7 @@ func (r *SkquadPlatformReconciler) ensureTerminalDeployment(
 			Ports: []corev1.ContainerPort{{
 				Name: "http", ContainerPort: terminalServicePort, Protocol: corev1.ProtocolTCP,
 			}},
-			Env: []corev1.EnvVar{
-				{Name: "SKQUAD_TERMINAL_PORT", Value: "8091"},
-				secretEnv("SKQUAD_TERMINAL_INTERNAL_TOKEN", terminalTokenSecretName(p), "token"),
-				{Name: "SKQUAD_STEP_CA_URL", Value: stepCAURL(p)},
-				{Name: "SKQUAD_STEP_CA_PROVISIONER", Value: stepCAProvisioner},
-				{Name: "SKQUAD_STEP_CA_PROVISIONER_PASSWORD_FILE", Value: "/secrets/step/provisioner-password.txt"},
-				{Name: "SKQUAD_RECORDING_S3_ENDPOINT", Value: endpoint},
-				{Name: "SKQUAD_RECORDING_S3_BUCKET", Value: bucket},
-				secretEnv("SKQUAD_RECORDING_S3_ACCESS_KEY", terminalRecordingSecretName(p), "access-key"),
-				secretEnv("SKQUAD_RECORDING_S3_SECRET_KEY", terminalRecordingSecretName(p), "secret-key"),
-				{Name: "SKQUAD_RECORDING_S3_FORCE_PATH_STYLE", Value: "true"},
-				{Name: "SKQUAD_TERMINAL_MAX_SESSIONS", Value: "8"},
-				{Name: "SKQUAD_TERMINAL_SESSION_IDLE_TIMEOUT_SECONDS", Value: "1800"},
-			},
+			Env: env,
 			ReadinessProbe: &corev1.Probe{
 				ProbeHandler:        httpProbe("/readyz", "http"),
 				InitialDelaySeconds: 3,

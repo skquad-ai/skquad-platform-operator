@@ -78,6 +78,7 @@ var _ = Describe("The quarantined extras", Ordered, func() {
 		p := validPlatform(name)
 		p.Namespace = ns
 		p.Spec.Components.AgentEgress.SpoofDrillPassedOn = "2026-12-21"
+		p.Spec.Components.TerminalService.Recording.Endpoint = "http://minio.minio.svc.cluster.local:9000"
 		p.Spec.Components.K8sMcp.Namespaces = []string{ns}
 		p.Spec.Components.K8sMcp.ArgoCDApps = []string{"demo-app"}
 		p.Spec.Components.K8sMcp.ArgoCDNamespace = ns

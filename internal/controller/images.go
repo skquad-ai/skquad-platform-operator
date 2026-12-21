@@ -18,12 +18,14 @@ package controller
 
 import (
 	"fmt"
+	"regexp"
+	"strings"
+
+	corev1 "k8s.io/api/core/v1"
 
 	platformv1alpha1 "github.com/skquad-ai/skquad-platform-operator/api/v1alpha1"
 )
 
-// Image repository names, as upstream publishes them. They are appended to
-// spec.registry so one setting repoints a whole platform at a mirror.
 const (
 	repoApiServer    = "skquad-api-server"
 	repoLlmGateway   = "skquad-llm-gateway"
@@ -34,15 +36,8 @@ const (
 	repoOperator     = "skquad-operator"
 )
 
-// defaultRegistry is the organisation namespace upstream publishes to:
-// GHCR_NAMESPACE in its images workflow. The personal namespace this
-// replaced carries only latest and sha- tags, so spec.version could name
-// a release there and still not resolve.
 const defaultRegistry = "ghcr.io/skquad-ai"
 
-// componentImage resolves one component's image. A digest pins the exact
-// bytes and wins over the platform version; a version is only a tag, and a
-// tag can move under a running platform.
 func componentImage(p *platformv1alpha1.SkquadPlatform, repo string, spec platformv1alpha1.ComponentSpec) string {
 	registry := p.Spec.Registry
 	if registry == "" {
@@ -52,4 +47,20 @@ func componentImage(p *platformv1alpha1.SkquadPlatform, repo string, spec platfo
 		return fmt.Sprintf("%s/%s@%s", registry, repo, spec.ImageDigest)
 	}
 	return fmt.Sprintf("%s/%s:%s", registry, repo, p.Spec.Version)
+}
+
+var seriesTag = regexp.MustCompile(`^v?\d+(\.\d+)?$`)
+
+func pullPolicy(image string) corev1.PullPolicy {
+	if strings.Contains(image, "@") {
+		return corev1.PullIfNotPresent
+	}
+	tag := ""
+	if i := strings.LastIndex(image, ":"); i > strings.LastIndex(image, "/") {
+		tag = image[i+1:]
+	}
+	if tag == "" || tag == "latest" || seriesTag.MatchString(tag) {
+		return corev1.PullAlways
+	}
+	return corev1.PullIfNotPresent
 }

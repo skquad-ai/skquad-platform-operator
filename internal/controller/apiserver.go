@@ -307,7 +307,7 @@ func (r *SkquadPlatformReconciler) ensureApiServerDeployment(
 		dep.Spec.Template.Spec.Containers = []corev1.Container{{
 			Name:            "api-server",
 			Image:           componentImage(p, repoApiServer, spec.ComponentSpec),
-			ImagePullPolicy: corev1.PullIfNotPresent,
+			ImagePullPolicy: pullPolicy(componentImage(p, repoApiServer, spec.ComponentSpec)),
 			Ports: []corev1.ContainerPort{
 				{Name: "http", ContainerPort: apiServerPort, Protocol: corev1.ProtocolTCP},
 				{Name: "internal", ContainerPort: apiServerInternalPort, Protocol: corev1.ProtocolTCP},

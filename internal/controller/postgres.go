@@ -42,15 +42,9 @@ const (
 	postgresUser     = "skquad"
 	postgresPort     = 5432
 
-	// pgvector, not stock Postgres: the control plane's memory search
-	// needs the vector extension.
 	defaultPostgresImage = "pgvector/pgvector:pg16"
 )
 
-// reconcileBundledPostgres brings up the Postgres this operator owns and
-// reports whether it is ready. The api-server and llm-gateway both run
-// migrations while starting up and exit when the database is unreachable,
-// so the caller gates them on this.
 func (r *SkquadPlatformReconciler) reconcileBundledPostgres(
 	ctx context.Context, p *platformv1alpha1.SkquadPlatform,
 ) (bool, error) {
@@ -63,23 +57,8 @@ func (r *SkquadPlatformReconciler) reconcileBundledPostgres(
 	return r.ensurePostgresStatefulSet(ctx, p)
 }
 
-// ErrOrphanedPostgresVolume is returned when a bundled Postgres volume
-// survives without the Secret holding its password. Postgres stores only a
-// hash, so the password cannot be recovered from the volume: generating a
-// new one would leave a database nothing can authenticate against.
 var ErrOrphanedPostgresVolume = errors.New("postgres volume exists but its credentials secret is gone")
 
-// ensurePostgresSecret creates the credentials once and never rewrites
-// them. Regenerating the password on a later reconcile would lock the
-// control plane out of its own data: POSTGRES_PASSWORD is read during
-// initdb and ignored on every later start, so the volume keeps the first
-// password it was given.
-//
-// The Secret deliberately carries no ownerReference. Owning it would have
-// it garbage-collected with the platform while the StatefulSet's volume
-// survived, and recreating a platform of the same name would then pair a
-// fresh password with the old data. It outlives the platform instead, and
-// deleting the namespace is what clears both together.
 func (r *SkquadPlatformReconciler) ensurePostgresSecret(
 	ctx context.Context, p *platformv1alpha1.SkquadPlatform,
 ) error {
@@ -93,8 +72,6 @@ func (r *SkquadPlatformReconciler) ensurePostgresSecret(
 		return err
 	}
 
-	// Someone removed the Secret but left the volume. Refuse rather than
-	// build an install that cannot authenticate.
 	orphaned, err := r.postgresVolumeExists(ctx, p)
 	if err != nil {
 		return err
@@ -122,29 +99,13 @@ func (r *SkquadPlatformReconciler) ensurePostgresSecret(
 				postgresUser, password, postgresName(p), p.Namespace, postgresPort, postgresDatabase),
 		},
 	}
-	// No ownerReference, by design -- see this function's comment.
 	return r.Create(ctx, secret)
 }
 
-// litellmURLKey is a second connection URL in the same Secret, pointing at
-// the same database but a schema of its own. The gateway runs Prisma
-// migrations on startup; sharing a schema with the api-server's migrations
-// would have the two fight over the same tables.
 const litellmURLKey = "litellm-url"
 
-// databaseURLKey holds the api-server's connection URL, and is also
-// the key expected in a user-supplied external-database Secret.
 const databaseURLKey = "url"
 
-// ensureLitellmURL adds the gateway's connection URL to the Postgres Secret
-// if it is not there yet. It is derived from credentials already in the
-// Secret, so this adds no secret the Secret did not already hold, and it
-// never touches a key that exists: the password in particular is written
-// once at initdb and can never be changed from here.
-//
-// Platforms created before the gateway phase existed have a Secret without
-// this key, which is why it is backfilled rather than only written at
-// create time.
 func (r *SkquadPlatformReconciler) ensureLitellmURL(
 	ctx context.Context, p *platformv1alpha1.SkquadPlatform,
 ) error {
@@ -173,11 +134,6 @@ func litellmURL(p *platformv1alpha1.SkquadPlatform, password string) string {
 		postgresUser, password, postgresName(p), p.Namespace, postgresPort, postgresDatabase)
 }
 
-// llmGatewayDatabaseRef is where the gateway reads its connection URL.
-// With an external database there is only the one URL the user gave us: we
-// do not rewrite someone else's Secret to add a schema, so the gateway and
-// the api-server share it, and whoever set it is responsible for the schema
-// it selects.
 func llmGatewayDatabaseRef(p *platformv1alpha1.SkquadPlatform) (name, key string) {
 	if p.Spec.Database.Mode == platformv1alpha1.DatabaseExternal {
 		return databaseSecretRef(p)
@@ -185,13 +141,9 @@ func llmGatewayDatabaseRef(p *platformv1alpha1.SkquadPlatform) (name, key string
 	return postgresSecretName(p), litellmURLKey
 }
 
-// postgresVolumeExists reports whether the StatefulSet's volume is still
-// around. StatefulSet PVCs outlive the StatefulSet that made them, which is
-// what makes the database survive a platform being deleted and recreated.
 func (r *SkquadPlatformReconciler) postgresVolumeExists(
 	ctx context.Context, p *platformv1alpha1.SkquadPlatform,
 ) (bool, error) {
-	// One replica, so one claim: data-<statefulset>-0.
 	key := types.NamespacedName{
 		Name:      fmt.Sprintf("data-%s-0", postgresName(p)),
 		Namespace: p.Namespace,
@@ -255,8 +207,6 @@ func (r *SkquadPlatformReconciler) ensurePostgresStatefulSet(
 		},
 	}
 	secretName := postgresSecretName(p)
-	// volumeClaimTemplates is immutable, so it is set on create only; the
-	// mutate function below must not touch it on update.
 	_, err := controllerutil.CreateOrUpdate(ctx, r.Client, sts, func() error {
 		sts.Labels = labelsFor(p, ComponentPostgres)
 		if sts.CreationTimestamp.IsZero() {
@@ -279,7 +229,7 @@ func (r *SkquadPlatformReconciler) ensurePostgresStatefulSet(
 		sts.Spec.Template.Spec.Containers = []corev1.Container{{
 			Name:            "postgres",
 			Image:           image,
-			ImagePullPolicy: corev1.PullIfNotPresent,
+			ImagePullPolicy: pullPolicy(image),
 			Ports: []corev1.ContainerPort{{
 				Name:          "postgres",
 				ContainerPort: postgresPort,
@@ -315,8 +265,6 @@ func (r *SkquadPlatformReconciler) ensurePostgresStatefulSet(
 	return statefulSetReadyByKey(ctx, r.Client, client.ObjectKeyFromObject(sts))
 }
 
-// databaseSecretRef resolves which Secret and key hold the connection URL,
-// whichever mode the platform is in.
 func databaseSecretRef(p *platformv1alpha1.SkquadPlatform) (name, key string) {
 	if p.Spec.Database.Mode == platformv1alpha1.DatabaseExternal {
 		ref := p.Spec.Database.External
@@ -329,9 +277,6 @@ func databaseSecretRef(p *platformv1alpha1.SkquadPlatform) (name, key string) {
 	return postgresSecretName(p), databaseURLKey
 }
 
-// externalDatabaseReady only checks that the referenced Secret and key
-// exist. Dialling the database is the api-server's job, and it fails loudly
-// enough on its own.
 func (r *SkquadPlatformReconciler) externalDatabaseReady(
 	ctx context.Context, p *platformv1alpha1.SkquadPlatform,
 ) (bool, error) {

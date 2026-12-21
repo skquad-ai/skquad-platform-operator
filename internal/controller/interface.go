@@ -109,7 +109,7 @@ func (r *SkquadPlatformReconciler) reconcileEmbedder(
 		dep.Spec.Template.Spec.Containers = []corev1.Container{{
 			Name:            "embedder",
 			Image:           componentImage(p, repoEmbedder, spec.ComponentSpec),
-			ImagePullPolicy: corev1.PullIfNotPresent,
+			ImagePullPolicy: pullPolicy(componentImage(p, repoEmbedder, spec.ComponentSpec)),
 			Ports: []corev1.ContainerPort{{
 				Name:          "http",
 				ContainerPort: embedderPort,
@@ -185,7 +185,7 @@ func (r *SkquadPlatformReconciler) reconcileWebConsole(
 		dep.Spec.Template.Spec.Containers = []corev1.Container{{
 			Name:            "web",
 			Image:           componentImage(p, repoWeb, spec.ComponentSpec),
-			ImagePullPolicy: corev1.PullIfNotPresent,
+			ImagePullPolicy: pullPolicy(componentImage(p, repoWeb, spec.ComponentSpec)),
 			Ports: []corev1.ContainerPort{{
 				Name:          "http",
 				ContainerPort: webConsolePort,

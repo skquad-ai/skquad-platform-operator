@@ -37,15 +37,9 @@ const (
 	llmGatewayPort        = 4000
 	llmGatewayMasterKeyID = "master-key"
 
-	// LiteLLM writes its Prisma migrations here, so it has to be a path the
-	// container can write to with a read-only root filesystem.
 	llmGatewayMigrationDir = "/tmp/litellm-migrations"
 )
 
-// llmGatewayConfig is the LiteLLM configuration. model_list is empty on
-// purpose: models are added through the control plane at runtime and
-// persisted in the database (store_model_in_db), not declared here. The
-// operator would otherwise overwrite them on every reconcile.
 const llmGatewayConfig = `model_list: []
 general_settings:
   master_key: os.environ/LITELLM_MASTER_KEY
@@ -58,23 +52,10 @@ litellm_settings:
   success_callback: []
 `
 
-// ErrOrphanedGatewayCredentials is returned when the database holds LiteLLM
-// data but the Secret with the master key that encrypted it is gone.
 var ErrOrphanedGatewayCredentials = errors.New("llm gateway master key secret is gone but its database remains")
 
-// gatewayKeyIssuedAnnotation records, next to the database's own
-// credentials, that a master key has been issued against this database.
-//
-// The database volume is not that record: a bundled Postgres creates its
-// volume before the gateway phase has ever run, so a volume with no master
-// key is the ordinary state of a fresh install, not an orphan. The
-// annotation lives on the Postgres Secret because that Secret shares the
-// volume's lifetime -- neither is owned by the platform, and only deleting
-// the namespace clears them together.
 const gatewayKeyIssuedAnnotation = "platform.skquad.ai/llm-gateway-key-issued"
 
-// reconcileLlmGateway brings up LiteLLM and reports whether it is ready.
-// It shares the platform's Postgres, under a schema of its own.
 func (r *SkquadPlatformReconciler) reconcileLlmGateway(
 	ctx context.Context, p *platformv1alpha1.SkquadPlatform,
 ) (bool, error) {
@@ -95,8 +76,6 @@ func (r *SkquadPlatformReconciler) reconcileLlmGateway(
 	return r.ensureLlmGatewayDeployment(ctx, p)
 }
 
-// masterKeySecretRef is where the LiteLLM master key lives: the Secret the
-// user named, or the one this operator generates.
 func masterKeySecretRef(p *platformv1alpha1.SkquadPlatform) (name, key string) {
 	if ref := p.Spec.Components.LlmGateway.MasterKeySecret; ref != nil {
 		k := ref.Key
@@ -108,21 +87,10 @@ func masterKeySecretRef(p *platformv1alpha1.SkquadPlatform) (name, key string) {
 	return llmGatewaySecretName(p), llmGatewayMasterKeyID
 }
 
-// ensureLlmGatewaySecret generates the master key once and never rewrites
-// it, for the same reason the Postgres password is written once: LiteLLM
-// encrypts the provider credentials it stores in the database with this
-// key. A new key would leave every stored credential undecryptable while
-// looking, from the outside, like a healthy gateway.
-//
-// Like the Postgres credentials it carries no ownerReference, so that
-// deleting and recreating a platform cannot pair a fresh key with the
-// database the old key encrypted. Deleting the namespace clears both.
 func (r *SkquadPlatformReconciler) ensureLlmGatewaySecret(
 	ctx context.Context, p *platformv1alpha1.SkquadPlatform,
 ) error {
 	if p.Spec.Components.LlmGateway.MasterKeySecret != nil {
-		// Someone else's Secret. Its absence is their problem to fix, and
-		// the Deployment will report it plainly enough.
 		return nil
 	}
 
@@ -136,9 +104,6 @@ func (r *SkquadPlatformReconciler) ensureLlmGatewaySecret(
 		return err
 	}
 
-	// A key was issued against this database before and is now gone. The
-	// rows it encrypted are still there, so refuse rather than hand the
-	// gateway a key that cannot read them.
 	issued, err := r.gatewayKeyWasIssued(ctx, p)
 	if err != nil {
 		return err
@@ -160,17 +125,12 @@ func (r *SkquadPlatformReconciler) ensureLlmGatewaySecret(
 		Type:       corev1.SecretTypeOpaque,
 		StringData: map[string]string{llmGatewayMasterKeyID: "sk-" + generated},
 	}
-	// No ownerReference, by design -- see this function's comment.
 	if err := r.Create(ctx, secret); err != nil {
 		return err
 	}
 	return r.markGatewayKeyIssued(ctx, p)
 }
 
-// gatewayKeyWasIssued reports whether a master key has ever been issued
-// against the database this platform is using. Only a bundled database
-// carries the record: an external one is someone else's Secret, and this
-// operator does not annotate it.
 func (r *SkquadPlatformReconciler) gatewayKeyWasIssued(
 	ctx context.Context, p *platformv1alpha1.SkquadPlatform,
 ) (bool, error) {
@@ -269,7 +229,6 @@ func (r *SkquadPlatformReconciler) ensureLlmGatewayDeployment(
 		dep.Spec.Replicas = replicasOrOne(spec.Replicas)
 		dep.Spec.Selector = &metav1.LabelSelector{MatchLabels: selectorFor(p, ComponentLlmGateway)}
 		dep.Spec.Template.Labels = labelsFor(p, ComponentLlmGateway)
-		// This pod never calls the Kubernetes API.
 		dep.Spec.Template.Spec.AutomountServiceAccountToken = ptrTo(false)
 		dep.Spec.Template.Spec.NodeSelector = spec.NodeSelector
 		dep.Spec.Template.Spec.Tolerations = spec.Tolerations
@@ -284,7 +243,7 @@ func (r *SkquadPlatformReconciler) ensureLlmGatewayDeployment(
 		dep.Spec.Template.Spec.Containers = []corev1.Container{{
 			Name:            "llm-gateway",
 			Image:           componentImage(p, repoLlmGateway, spec.ComponentSpec),
-			ImagePullPolicy: corev1.PullIfNotPresent,
+			ImagePullPolicy: pullPolicy(componentImage(p, repoLlmGateway, spec.ComponentSpec)),
 			Args: []string{
 				"--config", "/etc/skquad/llm-gateway/config.yaml",
 				"--port", fmt.Sprint(llmGatewayPort),
@@ -296,8 +255,6 @@ func (r *SkquadPlatformReconciler) ensureLlmGatewayDeployment(
 			}},
 			Env: []corev1.EnvVar{
 				secretEnv("LITELLM_MASTER_KEY", masterKeyName, masterKeyKey),
-				// The gateway authenticates its callbacks to the control
-				// plane with the same key.
 				secretEnv("SKQUAD_GATEWAY_CALLBACK_TOKEN", masterKeyName, masterKeyKey),
 				secretEnv("DATABASE_URL", dbName, dbKey),
 				{Name: "LITELLM_MIGRATION_DIR", Value: llmGatewayMigrationDir},
@@ -309,10 +266,6 @@ func (r *SkquadPlatformReconciler) ensureLlmGatewayDeployment(
 				ReadOnly:  true,
 			}},
 			Resources: spec.Resources,
-			// LiteLLM runs its database migrations during startup, which on
-			// a cold database takes far longer than a liveness probe should
-			// tolerate. The startup probe is what buys that time; without it
-			// the pod is killed mid-migration and never converges.
 			StartupProbe: &corev1.Probe{
 				ProbeHandler:     httpProbe("/health/liveliness", "http"),
 				FailureThreshold: 60,

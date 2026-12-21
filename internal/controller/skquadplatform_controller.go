@@ -40,12 +40,8 @@ import (
 	platformv1alpha1 "github.com/skquad-ai/skquad-platform-operator/api/v1alpha1"
 )
 
-// requeueWhilePending is how long to wait before looking again at a
-// component that is still coming up. Reconciliation is level-triggered:
-// nothing blocks in-line waiting for readiness.
 const requeueWhilePending = 10 * time.Second
 
-// SkquadPlatformReconciler reconciles a SkquadPlatform object.
 type SkquadPlatformReconciler struct {
 	client.Client
 	Scheme *runtime.Scheme
@@ -59,13 +55,9 @@ type SkquadPlatformReconciler struct {
 // +kubebuilder:rbac:groups="",resources=persistentvolumeclaims,verbs=get;list;watch
 // +kubebuilder:rbac:groups=rbac.authorization.k8s.io,resources=roles;rolebindings;clusterroles;clusterrolebindings,verbs=get;list;watch;create;update;patch;delete
 // +kubebuilder:rbac:groups=networking.k8s.io,resources=networkpolicies,verbs=get;list;watch;create;update;patch;delete
+// +kubebuilder:rbac:groups="",resources=resourcequotas,verbs=get;create;update;patch;delete
 // +kubebuilder:rbac:groups=policy,resources=poddisruptionbudgets,verbs=get;list;watch;create;update;patch;delete
 
-// Kubernetes refuses to let a controller grant rights it does not itself
-// hold, so the operator has to carry every rule it writes into the
-// api-server's and the skquad operator's RBAC. These markers are that, and
-// nothing here is used by the operator's own code. RBAC escalation tests
-// hold them to the rules actually granted; do not prune them by eye.
 // +kubebuilder:rbac:groups="",resources=pods,verbs=get;list;watch;delete
 // +kubebuilder:rbac:groups="",resources=pods/exec,verbs=get;create
 // +kubebuilder:rbac:groups="",resources=events,verbs=create;patch
@@ -78,18 +70,6 @@ type SkquadPlatformReconciler struct {
 // +kubebuilder:rbac:groups=authentication.k8s.io,resources=tokenreviews,verbs=create
 // +kubebuilder:rbac:groups=rbac.authorization.k8s.io,resources=clusterroles,resourceNames=skquad-api-agent-workspace-exec,verbs=bind
 
-// Reconcile drives the platform towards its spec one phase at a time. It is
-// level-triggered: every pass applies everything the dependency order
-// allows, records what is ready, and requeues until the whole platform
-// converges. It never blocks waiting for a component.
-//
-// It wraps reconcilePhases only to absorb write conflicts. Every phase
-// reads an object and writes it back, and during an install those objects
-// are changing under us constantly -- pods arriving, status moving -- so a
-// conflict is the normal cost of that pattern, not a fault. Reconciliation
-// is level-triggered: the next pass reads fresh and reaches the same
-// conclusion. Surfacing them would log a healthy install at ERROR and
-// train whoever reads these logs to ignore the level that matters.
 func (r *SkquadPlatformReconciler) Reconcile(ctx context.Context, req ctrl.Request) (ctrl.Result, error) {
 	res, err := r.reconcilePhases(ctx, req)
 	if apierrors.IsConflict(err) {
@@ -105,14 +85,6 @@ func (r *SkquadPlatformReconciler) Reconcile(ctx context.Context, req ctrl.Reque
 	return res, err
 }
 
-// reportPhaseError records a failed phase on the resource itself.
-//
-// A phase that fails returns before the status is written, so without this
-// the status keeps reporting the last pass that got that far -- an install
-// stuck on an RBAC refusal in Extras went on claiming to be in Interface,
-// and anyone watching saw a platform still making progress. The phase is
-// left alone: it is still the furthest point reached. Only the Ready
-// condition changes, to carry the reason.
 func (r *SkquadPlatformReconciler) reportPhaseError(
 	ctx context.Context, key types.NamespacedName, cause error,
 ) error {
@@ -127,8 +99,6 @@ func (r *SkquadPlatformReconciler) reportPhaseError(
 		Message:            cause.Error(),
 		ObservedGeneration: p.Generation,
 	})
-	// Best effort: the phase error is what matters, and a conflict here
-	// just means another pass is already writing.
 	return client.IgnoreNotFound(r.Status().Update(ctx, &p))
 }
 
@@ -152,14 +122,8 @@ func (r *SkquadPlatformReconciler) reconcilePhases(ctx context.Context, req ctrl
 
 	status := &statusBuilder{}
 
-	// Phase Database. The api-server and llm-gateway both run migrations
-	// during construction and exit when the database is unreachable, so
-	// everything downstream waits on this. The wait is to keep the logs
-	// readable, not for correctness: they would crash-loop into place.
 	dbReady, err := r.reconcileDatabase(ctx, &platform)
 	if errors.Is(err, ErrOrphanedPostgresVolume) {
-		// Not retryable by waiting: a human has to decide between the data
-		// and a clean start. Say which, and stop making noise about it.
 		log.Info("refusing to reconcile", "reason", "orphaned postgres volume")
 		status.add(ComponentPostgres, false)
 		return r.degraded(ctx, &platform, status,
@@ -178,10 +142,6 @@ func (r *SkquadPlatformReconciler) reconcilePhases(ctx context.Context, req ctrl
 		return r.waitAt(ctx, &platform, status, platformv1alpha1.PhaseDatabase)
 	}
 
-	// Phase ControlPlane. The gateway and the api-server both depend only
-	// on the database, so they are applied together rather than in series:
-	// neither reads the other during startup, and serialising them would
-	// double the time to a usable platform for no gain.
 	gatewayReady, err := r.reconcileLlmGateway(ctx, &platform)
 	if errors.Is(err, ErrOrphanedGatewayCredentials) {
 		log.Info("refusing to reconcile", "reason", "orphaned gateway credentials")
@@ -208,11 +168,6 @@ func (r *SkquadPlatformReconciler) reconcilePhases(ctx context.Context, req ctrl
 		return r.waitAt(ctx, &platform, status, platformv1alpha1.PhaseControl)
 	}
 
-	// Phase ToolPlane. The gateway's readiness is a fail-closed launch
-	// gate: /readyz stays 503 until it can reach the control plane's policy
-	// path and its boundary probe confirms the egress fence. So the
-	// operator adds no fence check of its own -- this Deployment reporting
-	// Ready already means the canary dial was blocked.
 	toolReady, canaryReady, err := r.reconcileToolPlane(ctx, &platform)
 	if err != nil {
 		return ctrl.Result{}, fmt.Errorf("tool plane: %w", err)
@@ -224,9 +179,6 @@ func (r *SkquadPlatformReconciler) reconcilePhases(ctx context.Context, req ctrl
 		return r.waitAt(ctx, &platform, status, platformv1alpha1.PhaseToolPlane)
 	}
 
-	// Phase Interface. The console and the embedder are both optional, and
-	// nothing downstream reads from them, so a platform whose profile
-	// leaves them out passes straight through.
 	interfaceReady, err := r.reconcileInterface(ctx, &platform, status)
 	if err != nil {
 		return ctrl.Result{}, fmt.Errorf("interface phase: %w", err)
@@ -235,9 +187,6 @@ func (r *SkquadPlatformReconciler) reconcilePhases(ctx context.Context, req ctrl
 		return r.waitAt(ctx, &platform, status, platformv1alpha1.PhaseInterface)
 	}
 
-	// Phase Extras. The skquad operator goes last because nothing else
-	// waits on it: it turns Squad and Agent CRs into workloads, and those
-	// only exist once somebody uses the platform.
 	operatorReady, err := r.reconcileSkquadOperator(ctx, &platform)
 	if err != nil {
 		return ctrl.Result{}, fmt.Errorf("extras phase: %w", err)
@@ -251,15 +200,8 @@ func (r *SkquadPlatformReconciler) reconcilePhases(ctx context.Context, req ctrl
 	return r.finish(ctx, &platform, status, platformv1alpha1.PhaseReady)
 }
 
-// clusterScopedFinalizer guards the objects that garbage collection cannot
-// reach. Everything else this operator creates is namespaced and owned by
-// the platform, so it goes when the platform goes.
 const clusterScopedFinalizer = "platform.skquad.ai/cluster-scoped-rbac"
 
-// finalize removes the cluster-scoped RBAC the api-server needed. A
-// ClusterRoleBinding left naming a deleted ServiceAccount is not merely
-// untidy: it starts granting again the moment a ServiceAccount of that name
-// reappears in that namespace.
 func (r *SkquadPlatformReconciler) finalize(
 	ctx context.Context, p *platformv1alpha1.SkquadPlatform,
 ) (ctrl.Result, error) {
@@ -267,12 +209,6 @@ func (r *SkquadPlatformReconciler) finalize(
 		return ctrl.Result{}, nil
 	}
 
-	// Every cluster-scoped name this platform created, except the shared
-	// agent-workspace role: that one has a fixed name because the skquad
-	// operator binds it by name, so a second platform in this cluster is
-	// using the same object. It carries no subjects, so leaving it grants
-	// nobody anything; the bindings that do grant are namespaced and go
-	// with the namespaces the operator made.
 	for _, name := range []string{apiServerTokenReviewName(p), skquadOperatorClusterRoleName(p)} {
 		binding := &rbacv1.ClusterRoleBinding{ObjectMeta: metav1.ObjectMeta{Name: name}}
 		if err := client.IgnoreNotFound(r.Delete(ctx, binding)); err != nil {
@@ -284,12 +220,28 @@ func (r *SkquadPlatformReconciler) finalize(
 		}
 	}
 
+	var platforms platformv1alpha1.SkquadPlatformList
+	if err := r.List(ctx, &platforms); err != nil {
+		return ctrl.Result{}, err
+	}
+	last := true
+	for _, other := range platforms.Items {
+		if other.UID != p.UID {
+			last = false
+			break
+		}
+	}
+	if last {
+		role := &rbacv1.ClusterRole{ObjectMeta: metav1.ObjectMeta{Name: agentWorkspaceExecRole}}
+		if err := client.IgnoreNotFound(r.Delete(ctx, role)); err != nil {
+			return ctrl.Result{}, err
+		}
+	}
+
 	controllerutil.RemoveFinalizer(p, clusterScopedFinalizer)
 	return ctrl.Result{}, r.Update(ctx, p)
 }
 
-// reconcileDatabase brings up the bundled Postgres, or checks that the
-// external one has been given to us, and says whether it is usable.
 func (r *SkquadPlatformReconciler) reconcileDatabase(
 	ctx context.Context, p *platformv1alpha1.SkquadPlatform,
 ) (bool, error) {
@@ -299,9 +251,6 @@ func (r *SkquadPlatformReconciler) reconcileDatabase(
 	return r.reconcileBundledPostgres(ctx, p)
 }
 
-// finish writes status and decides whether to come back. A platform that
-// has not converged is requeued; a converged one is left alone until
-// something it owns changes.
 func (r *SkquadPlatformReconciler) finish(
 	ctx context.Context,
 	p *platformv1alpha1.SkquadPlatform,
@@ -327,8 +276,6 @@ func (r *SkquadPlatformReconciler) finish(
 		meta.Message = "every component reports ready"
 	}
 	setCondition(&p.Status.Conditions, meta)
-	// Reaching here means the platform is reconciling normally, so any
-	// earlier Degraded state no longer holds.
 	setCondition(&p.Status.Conditions, metav1.Condition{
 		Type:               platformv1alpha1.ConditionDegraded,
 		Status:             metav1.ConditionFalse,
@@ -337,7 +284,6 @@ func (r *SkquadPlatformReconciler) finish(
 		ObservedGeneration: p.Generation,
 	})
 
-	// A conflict here is absorbed by Reconcile, which requeues.
 	if err := r.Status().Update(ctx, p); err != nil {
 		return ctrl.Result{}, err
 	}
@@ -347,9 +293,6 @@ func (r *SkquadPlatformReconciler) finish(
 	return ctrl.Result{RequeueAfter: requeueWhilePending}, nil
 }
 
-// waitAt records how far the platform got and asks to be called again.
-// Naming the phase once stops the logged phase and the recorded one
-// drifting apart, which repeating it at every call site invites.
 func (r *SkquadPlatformReconciler) waitAt(
 	ctx context.Context,
 	p *platformv1alpha1.SkquadPlatform,
@@ -360,9 +303,6 @@ func (r *SkquadPlatformReconciler) waitAt(
 	return r.finish(ctx, p, status, phase)
 }
 
-// degraded records a state the operator will not reconcile its way out of
-// and stops requeuing. Something has to change in the cluster first, and
-// retrying on a timer would only bury the message in repeated logs.
 func (r *SkquadPlatformReconciler) degraded(
 	ctx context.Context,
 	p *platformv1alpha1.SkquadPlatform,
@@ -390,7 +330,6 @@ func (r *SkquadPlatformReconciler) degraded(
 	return ctrl.Result{}, r.Status().Update(ctx, p)
 }
 
-// statusBuilder collects per-component readiness as the phases run.
 type statusBuilder struct {
 	components []platformv1alpha1.ComponentState
 	ready      int
@@ -410,8 +349,6 @@ func (s *statusBuilder) summary() string {
 	return fmt.Sprintf("%d/%d", s.ready, len(s.components))
 }
 
-// setCondition replaces the condition of the same type, keeping
-// LastTransitionTime when the status itself has not changed.
 func setCondition(conditions *[]metav1.Condition, next metav1.Condition) {
 	next.LastTransitionTime = metav1.Now()
 	for i, existing := range *conditions {
@@ -429,8 +366,6 @@ func setCondition(conditions *[]metav1.Condition, next metav1.Condition) {
 
 func ptrTo[T any](v T) *T { return &v }
 
-// replicasOrOne defaults an unset replica count. Every component that
-// has a replica setting defaults it to one.
 func replicasOrOne(replicas *int32) *int32 {
 	if replicas == nil {
 		return ptrTo(int32(1))
@@ -438,8 +373,6 @@ func replicasOrOne(replicas *int32) *int32 {
 	return replicas
 }
 
-// httpProbe hits a path on a named container port. Probing by name rather
-// than number keeps the probe correct if the port ever moves.
 func httpProbe(path, port string) corev1.ProbeHandler {
 	return corev1.ProbeHandler{
 		HTTPGet: &corev1.HTTPGetAction{
@@ -449,15 +382,6 @@ func httpProbe(path, port string) corev1.ProbeHandler {
 	}
 }
 
-// deploymentReadyByKey reads a Deployment and says whether it is ready.
-//
-// A reconcile writes the Deployment through the API server and then reads
-// it back from an informer cache, so on a fresh install the read can land
-// before the cache has seen the create. NotFound there means "not ready
-// yet", not a failure: the object was just written, and the next reconcile
-// sees it. Returning an error instead would log a normal install at ERROR.
-// A Deployment that really has gone is also not ready, and the next pass
-// recreates it, so the two cases need no telling apart here.
 func deploymentReadyByKey(ctx context.Context, c client.Client, key types.NamespacedName) (bool, error) {
 	var live appsv1.Deployment
 	if err := c.Get(ctx, key, &live); err != nil {
@@ -469,8 +393,6 @@ func deploymentReadyByKey(ctx context.Context, c client.Client, key types.Namesp
 	return deploymentReady(&live), nil
 }
 
-// statefulSetReadyByKey is deploymentReadyByKey for the bundled database,
-// and treats an absent StatefulSet the same way and for the same reason.
 func statefulSetReadyByKey(ctx context.Context, c client.Client, key types.NamespacedName) (bool, error) {
 	var live appsv1.StatefulSet
 	if err := c.Get(ctx, key, &live); err != nil {
@@ -482,10 +404,6 @@ func statefulSetReadyByKey(ctx context.Context, c client.Client, key types.Names
 	return live.Status.ReadyReplicas >= 1, nil
 }
 
-// deploymentReady reports whether the Deployment is serving the spec just
-// applied rather than an older one: ObservedGeneration rules out status
-// left over from before the update, and UpdatedReplicas rules out a
-// rollout that has not started.
 func deploymentReady(d *appsv1.Deployment) bool {
 	if d.Status.ObservedGeneration < d.Generation {
 		return false
@@ -497,9 +415,6 @@ func deploymentReady(d *appsv1.Deployment) bool {
 	return d.Status.UpdatedReplicas >= want && d.Status.ReadyReplicas >= want
 }
 
-// ensureServiceAccount creates the ServiceAccount a component runs as. Every
-// component that needs one needs exactly this, so a new component gets its
-// identity by calling this rather than by copying a block.
 func (r *SkquadPlatformReconciler) ensureServiceAccount(
 	ctx context.Context, p *platformv1alpha1.SkquadPlatform, name, component string,
 ) error {
@@ -513,16 +428,12 @@ func (r *SkquadPlatformReconciler) ensureServiceAccount(
 	return err
 }
 
-// optionalSecretEnv reads a key that may not exist. The pod still starts
-// without it, which is what lets a platform leave a feature switched off
-// without creating the Secret the feature would need.
 func optionalSecretEnv(name, secretName, key string) corev1.EnvVar {
 	env := secretEnv(name, secretName, key)
 	env.ValueFrom.SecretKeyRef.Optional = ptrTo(true)
 	return env
 }
 
-// SetupWithManager sets up the controller with the Manager.
 func (r *SkquadPlatformReconciler) SetupWithManager(mgr ctrl.Manager) error {
 	return ctrl.NewControllerManagedBy(mgr).
 		For(&platformv1alpha1.SkquadPlatform{}).

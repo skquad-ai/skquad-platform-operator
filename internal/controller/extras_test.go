@@ -43,8 +43,6 @@ var _ = Describe("A platform that converges", func() {
 		return types.NamespacedName{Name: n, Namespace: "default"}
 	}
 
-	// driveToReady walks every gate in order, faking the kubelet at each
-	// one, and leaves the platform converged.
 	driveToReady := func(p *platformv1alpha1.SkquadPlatform) {
 		GinkgoHelper()
 		Expect(k8sClient.Create(ctx, p)).To(Succeed())
@@ -82,15 +80,11 @@ var _ = Describe("A platform that converges", func() {
 
 		result, err := reconcileOnce(ctx, key)
 		Expect(err).NotTo(HaveOccurred())
-		// A converged platform is left alone until something it owns
-		// changes. Requeuing forever would be noise, not safety.
 		Expect(result.RequeueAfter).To(BeZero())
 
 		var stored platformv1alpha1.SkquadPlatform
 		Expect(k8sClient.Get(ctx, key, &stored)).To(Succeed())
 		Expect(stored.Status.Phase).To(Equal(platformv1alpha1.PhaseReady))
-		// postgres, llm-gateway, api-server, fence-canary, tool-gateway,
-		// embedder, web-console, operator.
 		Expect(stored.Status.ComponentsReady).To(Equal("8/8"))
 		Expect(meta.IsStatusConditionTrue(stored.Status.Conditions,
 			platformv1alpha1.ConditionReady)).To(BeTrue())
@@ -113,9 +107,35 @@ var _ = Describe("A platform that converges", func() {
 			}
 		}
 		Expect(bindRule).NotTo(BeNil(), "it binds the workspace role into squad namespaces")
-		// Unpinned, bind would let the operator hand out any ClusterRole
-		// in the cluster, including cluster-admin.
 		Expect(bindRule.ResourceNames).To(ConsistOf(agentWorkspaceExecRole))
+	})
+
+	It("lets the skquad operator manage the squad quota", func() {
+		driveToReady(validPlatform(name))
+
+		var role rbacv1.ClusterRole
+		Expect(k8sClient.Get(ctx, types.NamespacedName{
+			Name: "default:" + name + "-operator",
+		}, &role)).To(Succeed())
+
+		var create, named bool
+		for _, rule := range role.Rules {
+			for _, res := range rule.Resources {
+				if res != "resourcequotas" {
+					continue
+				}
+				if len(rule.ResourceNames) == 0 {
+					Expect(rule.Verbs).To(ConsistOf("create"))
+					create = true
+				} else {
+					Expect(rule.ResourceNames).To(ConsistOf(squadQuotaName))
+					Expect(rule.Verbs).To(ConsistOf("get", "patch", "update", "delete"))
+					named = true
+				}
+			}
+		}
+		Expect(create).To(BeTrue(), "unscoped create on resourcequotas")
+		Expect(named).To(BeTrue(), "the mutating verbs stay pinned to the quota's name")
 	})
 
 	It("drops back out of Ready when a component stops being ready", func() {
@@ -134,8 +154,6 @@ var _ = Describe("A platform that converges", func() {
 
 		var stored platformv1alpha1.SkquadPlatform
 		Expect(k8sClient.Get(ctx, key, &stored)).To(Succeed())
-		// Readiness is a statement about now, not a latch. A gateway that
-		// lost its fence must take the platform out of Ready.
 		Expect(stored.Status.Phase).To(Equal(platformv1alpha1.PhaseToolPlane))
 		Expect(meta.IsStatusConditionTrue(stored.Status.Conditions,
 			platformv1alpha1.ConditionReady)).To(BeFalse())
@@ -157,18 +175,31 @@ var _ = Describe("A platform that converges", func() {
 			Expect(errors.IsNotFound(err)).To(BeTrue(), n+" must not outlive the platform")
 		}
 
-		// The shared workspace role stays: its name is fixed because the
-		// skquad operator binds it by name, so another platform in this
-		// cluster is using this same object. It has no subjects.
+		var shared rbacv1.ClusterRole
+		err := k8sClient.Get(ctx, types.NamespacedName{Name: agentWorkspaceExecRole}, &shared)
+		Expect(errors.IsNotFound(err)).To(BeTrue(), "the last platform takes the shared workspace role with it")
+	})
+
+	It("keeps the shared workspace role while another platform uses it", func() {
+		driveToReady(validPlatform(name))
+
+		other := validPlatform("extras-other")
+		Expect(k8sClient.Create(ctx, other)).To(Succeed())
+		otherKey := types.NamespacedName{Name: "extras-other", Namespace: "default"}
+		_, err := reconcileOnce(ctx, otherKey)
+		Expect(err).NotTo(HaveOccurred())
+
+		deletePlatform(ctx, key)
+
 		var shared rbacv1.ClusterRole
 		Expect(k8sClient.Get(ctx, types.NamespacedName{Name: agentWorkspaceExecRole}, &shared)).To(Succeed())
-		Expect(shared.Rules).NotTo(BeEmpty())
+
+		deletePlatform(ctx, otherKey)
+		err = k8sClient.Get(ctx, types.NamespacedName{Name: agentWorkspaceExecRole}, &shared)
+		Expect(errors.IsNotFound(err)).To(BeTrue())
 	})
 
 	It("converges from a half-finished install", func() {
-		// Everything before this point drove the phases in order. A real
-		// cluster restarts the operator mid-install, so the loop has to
-		// reach the same place from wherever it was interrupted.
 		Expect(k8sClient.Create(ctx, validPlatform(name))).To(Succeed())
 		_, err := reconcileOnce(ctx, key)
 		Expect(err).NotTo(HaveOccurred())

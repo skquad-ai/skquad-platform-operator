@@ -122,6 +122,8 @@ PLATFORM_NAMESPACES=""
 if have_crd skquadplatforms.platform.skquad.ai; then
   PLATFORM_NAMESPACES="$(kubectl get skquadplatforms -A --no-headers 2>/dev/null | awk '{print $1}' | sort -u || true)"
 fi
+LABELED="$(kubectl get secrets -A -l app.kubernetes.io/managed-by=skquad-platform-operator --no-headers 2>/dev/null | awk '{print $1}' || true)"
+PLATFORM_NAMESPACES="$(printf '%s\n%s\n' "$PLATFORM_NAMESPACES" "$LABELED" | sort -u | sed '/^$/d')"
 
 step "What would be removed"
 removed_something=0
@@ -133,6 +135,11 @@ for kind in skquadplatforms.platform.skquad.ai squads.skquad.io agents.skquad.io
   say "  ${bold}${kind%%.*}${off}"
   printf '%s\n' "$found" | awk '{print "    "$1"/"$2}'
 done
+if [ -n "$PLATFORM_NAMESPACES" ]; then
+  removed_something=1
+  say "  ${bold}platform namespaces${off}"
+  for ns in $PLATFORM_NAMESPACES; do say "    ${ns}"; done
+fi
 for ns in $PLATFORM_NAMESPACES; do
   pvcs="$(kubectl -n "$ns" get pvc --no-headers 2>/dev/null | awk '{print "    "$1" ("$4")"}' || true)"
   [ -n "$pvcs" ] || continue
@@ -172,7 +179,16 @@ if [ "$KEEP_DATA" = "0" ]; then
   step "Removing platform namespaces"
   for ns in $PLATFORM_NAMESPACES; do
     kubectl get namespace "$ns" >/dev/null 2>&1 || continue
-    left="$(kubectl -n "$ns" get pods,deployments,statefulsets,services --no-headers 2>/dev/null || true)"
+    deadline=$(( $(date +%s) + TIMEOUT ))
+    while :; do
+      ours="$(kubectl -n "$ns" get pods,deployments,statefulsets,services \
+        -l app.kubernetes.io/managed-by=skquad-platform-operator --no-headers 2>/dev/null || true)"
+      [ -z "$ours" ] && break
+      [ "$(date +%s)" -ge "$deadline" ] && break
+      sleep 3
+    done
+    left="$(kubectl -n "$ns" get pods,deployments,statefulsets,services \
+      -l 'app.kubernetes.io/managed-by!=skquad-platform-operator' --no-headers 2>/dev/null || true)"
     if [ -n "$left" ]; then
       warn "  keeping namespace ${ns}: it still holds workloads that are not skquad's"
       printf '%s\n' "$left" | awk '{print "    "$1}' >&2
@@ -237,10 +253,16 @@ if [ -n "$roles" ]; then
   warn "  cluster-scoped leftovers:"
   printf '%s\n' "$roles" | sed 's/^/    /' >&2
 fi
-retained="$(kubectl get pv --no-headers 2>/dev/null | awk '$4=="Retain" && $5=="Released" {print $1}' || true)"
+retained=""
+for ns in $PLATFORM_NAMESPACES; do
+  found="$(kubectl get pv -o jsonpath="{range .items[?(@.spec.claimRef.namespace=='${ns}')]}{.spec.persistentVolumeReclaimPolicy} {.status.phase} {.metadata.name}{'\n'}{end}" 2>/dev/null \
+    | awk '$1=="Retain" && $2=="Released" {print $3}' || true)"
+  [ -n "$found" ] && retained="${retained}${found}"$'\n'
+done
+retained="$(printf '%s' "$retained")"
 if [ -n "$retained" ]; then
   leftovers=1
-  warn "  released volumes with reclaim policy Retain — the data is still on disk:"
+  warn "  released skquad volumes with reclaim policy Retain — the data is still on disk:"
   printf '%s\n' "$retained" | sed 's/^/    /' >&2
   warn "  delete each with: kubectl delete pv <name>"
 fi

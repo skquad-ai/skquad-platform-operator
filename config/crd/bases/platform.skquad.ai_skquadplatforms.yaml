@@ -117,9 +117,14 @@ spec:
                 properties:
                   agentEgress:
                     description: |-
-                      AgentEgressSpec runs the HTTP proxy that agent egress is forced through.
-                      Disabling it does not open egress: the default-deny NetworkPolicy stays
-                      either way, so agents simply lose their only route out.
+                      AgentEgressSpec routes agent egress through the shared HTTP proxy, which
+                      identifies each caller by its pod IP. That is only safe on a CNI that
+                      stops pods from forging source addresses, which upstream's spoof drill
+                      (scripts/security-drills/egress_spoof_drill.sh) proves on a live cluster.
+                      The standard profile turns this on only once spoofDrillPassedOn records
+                      that the drill passed here. Disabling it does not open egress: the
+                      default-deny NetworkPolicy stays either way, so agents simply lose their
+                      only route out.
                     properties:
                       enabled:
                         type: boolean
@@ -198,6 +203,9 @@ spec:
                               More info: https://kubernetes.io/docs/concepts/configuration/manage-resources-containers/
                             type: object
                         type: object
+                      spoofDrillPassedOn:
+                        pattern: ^\d{4}-\d{2}-\d{2}$
+                        type: string
                       tolerations:
                         items:
                           description: |-
@@ -238,6 +246,11 @@ spec:
                           type: object
                         type: array
                     type: object
+                    x-kubernetes-validations:
+                    - message: 'agent egress needs spoofDrillPassedOn: the proxy trusts
+                        caller pod IPs, so run upstream''s egress spoof drill on this
+                        cluster first and record the date it passed'
+                      rule: '!has(self.enabled) || !self.enabled || has(self.spoofDrillPassedOn)'
                   apiServer:
                     description: ApiServerSpec defines the desired state of ApiServer.
                     properties:
@@ -370,8 +383,8 @@ spec:
                     type: object
                   browserService:
                     description: |-
-                      BrowserServiceSpec runs the shared browser and its per-agent proxy. Off
-                      below the complete profile.
+                      BrowserServiceSpec runs the quarantined shared browser, whose only route
+                      out is the shared HTTP proxy.
                     properties:
                       enabled:
                         type: boolean
@@ -623,9 +636,9 @@ spec:
                     type: object
                   k8sMcp:
                     description: |-
-                      K8sMcpSpec runs the scoped Kubernetes/GitOps MCP server. Off by default at
-                      every profile: it is only useful with an explicit namespace scope and
-                      ArgoCD allowlist, and the server fails closed when those are empty.
+                      K8sMcpSpec runs the scoped Kubernetes/GitOps MCP server. The server fails
+                      closed when its scope is empty, so the standard profile installs it only
+                      once namespaces or argoCDApps names what agents may touch.
                     properties:
                       argoCDApps:
                         description: ArgoCDApps the server may act on. Empty means
@@ -633,6 +646,9 @@ spec:
                         items:
                           type: string
                         type: array
+                      argoCDNamespace:
+                        default: argocd
+                        type: string
                       enabled:
                         type: boolean
                       imageDigest:
@@ -756,6 +772,12 @@ spec:
                           type: object
                         type: array
                     type: object
+                    x-kubernetes-validations:
+                    - message: 'k8s-mcp needs a scope: list the namespaces or argoCDApps
+                        agents may act on, or the server refuses every request'
+                      rule: '!has(self.enabled) || !self.enabled || (has(self.namespaces)
+                        && size(self.namespaces) > 0) || (has(self.argoCDApps) &&
+                        size(self.argoCDApps) > 0)'
                   llmGateway:
                     description: LlmGatewaySpec defines the desired state of LlmGateway.
                     properties:
@@ -1028,6 +1050,27 @@ spec:
                         additionalProperties:
                           type: string
                         type: object
+                      recording:
+                        default: {}
+                        description: Recording names the S3-compatible store session
+                          recordings stream to.
+                        properties:
+                          bucket:
+                            default: skquad-terminal-recordings
+                            type: string
+                          endpoint:
+                            default: http://minio.minio.svc.cluster.local:9000
+                            type: string
+                          namespace:
+                            default: minio
+                            description: Namespace the store runs in, for the egress
+                              NetworkPolicy.
+                            type: string
+                          port:
+                            default: 9000
+                            format: int32
+                            type: integer
+                        type: object
                       replicas:
                         format: int32
                         minimum: 0
@@ -1092,6 +1135,13 @@ spec:
                               More info: https://kubernetes.io/docs/concepts/configuration/manage-resources-containers/
                             type: object
                         type: object
+                      sshEgressNetworks:
+                        description: |-
+                          SSHEgressNetworks are the networks terminal sessions may SSH into,
+                          as CIDRs. Empty means the service reaches no SSH target at all.
+                        items:
+                          type: string
+                        type: array
                       tolerations:
                         items:
                           description: |-

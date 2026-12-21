@@ -1,0 +1,544 @@
+/*
+Copyright 2026.
+
+Licensed under the Apache License, Version 2.0 (the "License");
+you may not use this file except in compliance with the License.
+You may obtain a copy of the License at
+
+    http://www.apache.org/licenses/LICENSE-2.0
+
+Unless required by applicable law or agreed to in writing, software
+distributed under the License is distributed on an "AS IS" BASIS,
+WITHOUT WARRANTIES OR CONDITIONS OF ANY KIND, either express or implied.
+See the License for the specific language governing permissions and
+limitations under the License.
+*/
+
+package controller
+
+import (
+	"context"
+	"fmt"
+
+	appsv1 "k8s.io/api/apps/v1"
+	corev1 "k8s.io/api/core/v1"
+	networkingv1 "k8s.io/api/networking/v1"
+	apierrors "k8s.io/apimachinery/pkg/api/errors"
+	"k8s.io/apimachinery/pkg/api/resource"
+	metav1 "k8s.io/apimachinery/pkg/apis/meta/v1"
+	"k8s.io/apimachinery/pkg/types"
+	"k8s.io/apimachinery/pkg/util/intstr"
+	"sigs.k8s.io/controller-runtime/pkg/controller/controllerutil"
+
+	platformv1alpha1 "github.com/skquad-ai/skquad-platform-operator/api/v1alpha1"
+)
+
+const terminalServicePort = 8091
+const stepCAPort = 9000
+const stepCAProvisioner = "terminal-service"
+
+func stepCAURL(p *platformv1alpha1.SkquadPlatform) string {
+	return fmt.Sprintf("https://%s.%s.svc.cluster.local:%d", stepCAName(p), terminalNamespaceName(p), stepCAPort)
+}
+
+func terminalServiceURL(p *platformv1alpha1.SkquadPlatform) string {
+	return fmt.Sprintf("http://%s.%s.svc.cluster.local:%d",
+		terminalServiceName(p), terminalNamespaceName(p), terminalServicePort)
+}
+
+func (r *SkquadPlatformReconciler) reconcileTerminalService(
+	ctx context.Context, p *platformv1alpha1.SkquadPlatform,
+) (bool, error) {
+	ns := terminalNamespaceName(p)
+	if err := r.ensureQuarantineNamespace(ctx, p, ns, ComponentTerminalService); err != nil {
+		return false, err
+	}
+	if err := r.ensureInternalToken(ctx, p, terminalTokenSecretName(p), ComponentTerminalService, ns); err != nil {
+		return false, err
+	}
+	if err := r.ensureStepCAPasswords(ctx, p); err != nil {
+		return false, err
+	}
+	if err := r.ensureSecretOnce(ctx, p, terminalRecordingSecretName(p), ns, ComponentTerminalService, false,
+		func() (map[string]string, error) {
+			return map[string]string{"access-key": "", "secret-key": ""}, nil
+		}); err != nil {
+		return false, err
+	}
+	if err := r.ensureStepCAData(ctx, p); err != nil {
+		return false, err
+	}
+	if err := r.ensureTerminalPolicies(ctx, p); err != nil {
+		return false, err
+	}
+	if err := r.ensureStepCAService(ctx, p); err != nil {
+		return false, err
+	}
+	if err := r.ensureTerminalService(ctx, p); err != nil {
+		return false, err
+	}
+	if err := r.ensureApiServerStatusRole(ctx, p, ns, terminalServiceName(p)); err != nil {
+		return false, err
+	}
+	caReady, err := r.ensureStepCADeployment(ctx, p)
+	if err != nil {
+		return false, err
+	}
+	terminalReady, err := r.ensureTerminalDeployment(ctx, p)
+	if err != nil {
+		return false, err
+	}
+	return caReady && terminalReady, nil
+}
+
+func (r *SkquadPlatformReconciler) ensureStepCAPasswords(
+	ctx context.Context, p *platformv1alpha1.SkquadPlatform,
+) error {
+	return r.ensureSecretOnce(ctx, p, stepCAPasswordsName(p), terminalNamespaceName(p), ComponentSSHCA, false,
+		func() (map[string]string, error) {
+			ca, err := randomPassword()
+			if err != nil {
+				return nil, err
+			}
+			provisioner, err := randomPassword()
+			if err != nil {
+				return nil, err
+			}
+			return map[string]string{
+				"ca-password.txt":          ca,
+				"provisioner-password.txt": provisioner,
+			}, nil
+		})
+}
+
+func (r *SkquadPlatformReconciler) ensureStepCAData(
+	ctx context.Context, p *platformv1alpha1.SkquadPlatform,
+) error {
+	pvc := &corev1.PersistentVolumeClaim{
+		ObjectMeta: metav1.ObjectMeta{Name: stepCADataName(p), Namespace: terminalNamespaceName(p)},
+	}
+	key := types.NamespacedName{Name: pvc.Name, Namespace: pvc.Namespace}
+	if err := r.Get(ctx, key, pvc); err == nil {
+		return nil
+	}
+	pvc.Labels = labelsFor(p, ComponentSSHCA)
+	pvc.Spec = corev1.PersistentVolumeClaimSpec{
+		AccessModes: []corev1.PersistentVolumeAccessMode{corev1.ReadWriteOnce},
+		Resources: corev1.VolumeResourceRequirements{
+			Requests: corev1.ResourceList{corev1.ResourceStorage: resource.MustParse("1Gi")},
+		},
+	}
+	if err := r.Create(ctx, pvc); err != nil && !apierrors.IsAlreadyExists(err) {
+		return err
+	}
+	return nil
+}
+
+func (r *SkquadPlatformReconciler) ensureTerminalPolicies(
+	ctx context.Context, p *platformv1alpha1.SkquadPlatform,
+) error {
+	ns := terminalNamespaceName(p)
+	name := terminalServiceName(p)
+
+	deny := &networkingv1.NetworkPolicy{
+		ObjectMeta: metav1.ObjectMeta{Name: name + "-default-deny", Namespace: ns},
+	}
+	if _, err := controllerutil.CreateOrUpdate(ctx, r.Client, deny, func() error {
+		deny.Labels = labelsFor(p, ComponentTerminalService)
+		deny.Spec.PodSelector = metav1.LabelSelector{}
+		deny.Spec.PolicyTypes = []networkingv1.PolicyType{
+			networkingv1.PolicyTypeIngress, networkingv1.PolicyTypeEgress,
+		}
+		return nil
+	}); err != nil {
+		return err
+	}
+
+	ingress := &networkingv1.NetworkPolicy{
+		ObjectMeta: metav1.ObjectMeta{Name: name + "-ingress", Namespace: ns},
+	}
+	if _, err := controllerutil.CreateOrUpdate(ctx, r.Client, ingress, func() error {
+		ingress.Labels = labelsFor(p, ComponentTerminalService)
+		ingress.Spec.PodSelector = metav1.LabelSelector{MatchLabels: selectorFor(p, ComponentTerminalService)}
+		ingress.Spec.PolicyTypes = []networkingv1.PolicyType{networkingv1.PolicyTypeIngress}
+		ingress.Spec.Ingress = []networkingv1.NetworkPolicyIngressRule{{
+			From: []networkingv1.NetworkPolicyPeer{{
+				NamespaceSelector: &metav1.LabelSelector{
+					MatchLabels: map[string]string{"kubernetes.io/metadata.name": p.Namespace},
+				},
+				PodSelector: &metav1.LabelSelector{
+					MatchLabels: map[string]string{"app.kubernetes.io/component": ComponentToolGateway},
+				},
+			}},
+			Ports: []networkingv1.NetworkPolicyPort{
+				{Protocol: ptrTo(corev1.ProtocolTCP), Port: ptrTo(intstr.FromInt32(terminalServicePort))},
+			},
+		}}
+		return nil
+	}); err != nil {
+		return err
+	}
+
+	recording := p.Spec.Components.TerminalService.Recording
+	recordingPort := recording.Port
+	if recordingPort == 0 {
+		recordingPort = 9000
+	}
+	egressRules := []networkingv1.NetworkPolicyEgressRule{
+		{
+			To: []networkingv1.NetworkPolicyPeer{{
+				PodSelector: &metav1.LabelSelector{
+					MatchLabels: map[string]string{"app.kubernetes.io/component": ComponentSSHCA},
+				},
+			}},
+			Ports: []networkingv1.NetworkPolicyPort{
+				{Protocol: ptrTo(corev1.ProtocolTCP), Port: ptrTo(intstr.FromInt32(stepCAPort))},
+			},
+		},
+		{
+			To: []networkingv1.NetworkPolicyPeer{{
+				NamespaceSelector: &metav1.LabelSelector{
+					MatchLabels: map[string]string{"kubernetes.io/metadata.name": recordingNamespace(p)},
+				},
+			}},
+			Ports: []networkingv1.NetworkPolicyPort{
+				{Protocol: ptrTo(corev1.ProtocolTCP), Port: ptrTo(intstr.FromInt32(recordingPort))},
+			},
+		},
+		{
+			To: []networkingv1.NetworkPolicyPeer{{
+				NamespaceSelector: &metav1.LabelSelector{
+					MatchLabels: map[string]string{"kubernetes.io/metadata.name": "kube-system"},
+				},
+				PodSelector: &metav1.LabelSelector{
+					MatchLabels: map[string]string{"k8s-app": "kube-dns"},
+				},
+			}},
+			Ports: []networkingv1.NetworkPolicyPort{
+				{Protocol: ptrTo(corev1.ProtocolUDP), Port: ptrTo(intstr.FromInt32(53))},
+				{Protocol: ptrTo(corev1.ProtocolTCP), Port: ptrTo(intstr.FromInt32(53))},
+			},
+		},
+	}
+	if networks := p.Spec.Components.TerminalService.SSHEgressNetworks; len(networks) > 0 {
+		peers := make([]networkingv1.NetworkPolicyPeer, 0, len(networks))
+		for _, cidr := range networks {
+			peers = append(peers, networkingv1.NetworkPolicyPeer{
+				IPBlock: &networkingv1.IPBlock{CIDR: cidr},
+			})
+		}
+		egressRules = append(egressRules, networkingv1.NetworkPolicyEgressRule{
+			To: peers,
+			Ports: []networkingv1.NetworkPolicyPort{
+				{Protocol: ptrTo(corev1.ProtocolTCP), Port: ptrTo(intstr.FromInt32(22))},
+			},
+		})
+	}
+	egress := &networkingv1.NetworkPolicy{
+		ObjectMeta: metav1.ObjectMeta{Name: name + "-egress", Namespace: ns},
+	}
+	if _, err := controllerutil.CreateOrUpdate(ctx, r.Client, egress, func() error {
+		egress.Labels = labelsFor(p, ComponentTerminalService)
+		egress.Spec.PodSelector = metav1.LabelSelector{MatchLabels: selectorFor(p, ComponentTerminalService)}
+		egress.Spec.PolicyTypes = []networkingv1.PolicyType{networkingv1.PolicyTypeEgress}
+		egress.Spec.Egress = egressRules
+		return nil
+	}); err != nil {
+		return err
+	}
+
+	island := &networkingv1.NetworkPolicy{
+		ObjectMeta: metav1.ObjectMeta{Name: stepCAName(p) + "-island", Namespace: ns},
+	}
+	_, err := controllerutil.CreateOrUpdate(ctx, r.Client, island, func() error {
+		island.Labels = labelsFor(p, ComponentSSHCA)
+		island.Spec.PodSelector = metav1.LabelSelector{MatchLabels: selectorFor(p, ComponentSSHCA)}
+		island.Spec.PolicyTypes = []networkingv1.PolicyType{networkingv1.PolicyTypeIngress}
+		island.Spec.Ingress = []networkingv1.NetworkPolicyIngressRule{{
+			From: []networkingv1.NetworkPolicyPeer{{
+				PodSelector: &metav1.LabelSelector{
+					MatchLabels: map[string]string{"app.kubernetes.io/component": ComponentTerminalService},
+				},
+			}},
+			Ports: []networkingv1.NetworkPolicyPort{
+				{Protocol: ptrTo(corev1.ProtocolTCP), Port: ptrTo(intstr.FromInt32(stepCAPort))},
+			},
+		}}
+		return nil
+	})
+	return err
+}
+
+func recordingNamespace(p *platformv1alpha1.SkquadPlatform) string {
+	if ns := p.Spec.Components.TerminalService.Recording.Namespace; ns != "" {
+		return ns
+	}
+	return "minio"
+}
+
+func (r *SkquadPlatformReconciler) ensureStepCAService(
+	ctx context.Context, p *platformv1alpha1.SkquadPlatform,
+) error {
+	svc := &corev1.Service{
+		ObjectMeta: metav1.ObjectMeta{Name: stepCAName(p), Namespace: terminalNamespaceName(p)},
+	}
+	_, err := controllerutil.CreateOrUpdate(ctx, r.Client, svc, func() error {
+		svc.Labels = labelsFor(p, ComponentSSHCA)
+		svc.Spec.Type = corev1.ServiceTypeClusterIP
+		svc.Spec.Selector = selectorFor(p, ComponentSSHCA)
+		svc.Spec.Ports = []corev1.ServicePort{{
+			Name:       "https",
+			Port:       stepCAPort,
+			TargetPort: intstr.FromString("https"),
+			Protocol:   corev1.ProtocolTCP,
+		}}
+		return nil
+	})
+	return err
+}
+
+func (r *SkquadPlatformReconciler) ensureTerminalService(
+	ctx context.Context, p *platformv1alpha1.SkquadPlatform,
+) error {
+	svc := &corev1.Service{
+		ObjectMeta: metav1.ObjectMeta{Name: terminalServiceName(p), Namespace: terminalNamespaceName(p)},
+	}
+	_, err := controllerutil.CreateOrUpdate(ctx, r.Client, svc, func() error {
+		svc.Labels = labelsFor(p, ComponentTerminalService)
+		svc.Spec.Type = corev1.ServiceTypeClusterIP
+		svc.Spec.Selector = selectorFor(p, ComponentTerminalService)
+		svc.Spec.Ports = []corev1.ServicePort{{
+			Name:       "http",
+			Port:       terminalServicePort,
+			TargetPort: intstr.FromString("http"),
+			Protocol:   corev1.ProtocolTCP,
+		}}
+		return nil
+	})
+	return err
+}
+
+func stepCAInitScript(p *platformv1alpha1.SkquadPlatform) string {
+	dns := fmt.Sprintf("%s.%s.svc.cluster.local", stepCAName(p), terminalNamespaceName(p))
+	return fmt.Sprintf(`set -eu
+if [ ! -f /home/step/secrets/password ]; then
+  mkdir -p /home/step/secrets
+  cp /secrets/ca-password.txt /home/step/secrets/password
+  chmod 600 /home/step/secrets/password
+fi
+if [ -f /home/step/config/ca.json ]; then
+  echo "CA already initialized, skipping"
+  exit 0
+fi
+step ca init \
+  --name "skquad-terminal-ssh-ca" \
+  --ssh \
+  --deployment-type standalone \
+  --provisioner "%s" \
+  --dns "%s" \
+  --address 0.0.0.0:%d \
+  --password-file /secrets/ca-password.txt \
+  --provisioner-password-file /secrets/provisioner-password.txt \
+  --with-ca-url "https://%s:%d"
+chown -R 1000:1000 /home/step
+echo "CA initialized"
+`, stepCAProvisioner, dns, stepCAPort, dns, stepCAPort)
+}
+
+func (r *SkquadPlatformReconciler) ensureStepCADeployment(
+	ctx context.Context, p *platformv1alpha1.SkquadPlatform,
+) (bool, error) {
+	dep := &appsv1.Deployment{
+		ObjectMeta: metav1.ObjectMeta{Name: stepCAName(p), Namespace: terminalNamespaceName(p)},
+	}
+	if _, err := controllerutil.CreateOrUpdate(ctx, r.Client, dep, func() error {
+		dep.Labels = labelsFor(p, ComponentSSHCA)
+		dep.Spec.Replicas = ptrTo(int32(1))
+		dep.Spec.RevisionHistoryLimit = ptrTo(int32(3))
+		dep.Spec.Strategy = appsv1.DeploymentStrategy{Type: appsv1.RecreateDeploymentStrategyType}
+		dep.Spec.Selector = &metav1.LabelSelector{MatchLabels: selectorFor(p, ComponentSSHCA)}
+		dep.Spec.Template.Labels = labelsFor(p, ComponentSSHCA)
+		dep.Spec.Template.Spec.SecurityContext = &corev1.PodSecurityContext{
+			RunAsNonRoot:   ptrTo(true),
+			RunAsUser:      ptrTo(int64(1000)),
+			RunAsGroup:     ptrTo(int64(1000)),
+			FSGroup:        ptrTo(int64(1000)),
+			SeccompProfile: &corev1.SeccompProfile{Type: corev1.SeccompProfileTypeRuntimeDefault},
+		}
+		dep.Spec.Template.Spec.Volumes = []corev1.Volume{
+			{Name: "step-data", VolumeSource: corev1.VolumeSource{
+				PersistentVolumeClaim: &corev1.PersistentVolumeClaimVolumeSource{ClaimName: stepCADataName(p)},
+			}},
+			{Name: "secrets", VolumeSource: corev1.VolumeSource{Secret: &corev1.SecretVolumeSource{
+				SecretName:  stepCAPasswordsName(p),
+				DefaultMode: ptrTo(int32(0400)),
+			}}},
+		}
+		dep.Spec.Template.Spec.InitContainers = []corev1.Container{{
+			Name:            "ca-init",
+			Image:           stepCAImage,
+			ImagePullPolicy: pullPolicy(stepCAImage),
+			Command:         []string{"/bin/sh", "-c"},
+			Args:            []string{stepCAInitScript(p)},
+			VolumeMounts: []corev1.VolumeMount{
+				{Name: "step-data", MountPath: "/home/step"},
+				{Name: "secrets", MountPath: "/secrets", ReadOnly: true},
+			},
+			SecurityContext: &corev1.SecurityContext{
+				AllowPrivilegeEscalation: ptrTo(false),
+				ReadOnlyRootFilesystem:   ptrTo(true),
+				Capabilities:             &corev1.Capabilities{Drop: []corev1.Capability{"ALL"}},
+			},
+		}}
+		dep.Spec.Template.Spec.Containers = []corev1.Container{{
+			Name:            "step-ca",
+			Image:           stepCAImage,
+			ImagePullPolicy: pullPolicy(stepCAImage),
+			Ports: []corev1.ContainerPort{{
+				Name: "https", ContainerPort: stepCAPort, Protocol: corev1.ProtocolTCP,
+			}},
+			ReadinessProbe: &corev1.Probe{
+				ProbeHandler: corev1.ProbeHandler{
+					TCPSocket: &corev1.TCPSocketAction{Port: intstr.FromInt32(stepCAPort)},
+				},
+				InitialDelaySeconds: 3,
+				PeriodSeconds:       5,
+			},
+			LivenessProbe: &corev1.Probe{
+				ProbeHandler: corev1.ProbeHandler{
+					TCPSocket: &corev1.TCPSocketAction{Port: intstr.FromInt32(stepCAPort)},
+				},
+				InitialDelaySeconds: 10,
+				PeriodSeconds:       15,
+			},
+			VolumeMounts: []corev1.VolumeMount{
+				{Name: "step-data", MountPath: "/home/step"},
+			},
+			SecurityContext: &corev1.SecurityContext{
+				AllowPrivilegeEscalation: ptrTo(false),
+				ReadOnlyRootFilesystem:   ptrTo(true),
+				Capabilities: &corev1.Capabilities{
+					Drop: []corev1.Capability{"ALL"},
+					Add:  []corev1.Capability{"NET_BIND_SERVICE"},
+				},
+			},
+			Resources: corev1.ResourceRequirements{
+				Requests: corev1.ResourceList{
+					corev1.ResourceCPU:    resource.MustParse("50m"),
+					corev1.ResourceMemory: resource.MustParse("64Mi"),
+				},
+				Limits: corev1.ResourceList{
+					corev1.ResourceMemory: resource.MustParse("192Mi"),
+				},
+			},
+		}}
+		return nil
+	}); err != nil {
+		return false, err
+	}
+	return deploymentReadyByKey(ctx, r.Client, types.NamespacedName{
+		Name: stepCAName(p), Namespace: terminalNamespaceName(p),
+	})
+}
+
+func (r *SkquadPlatformReconciler) ensureTerminalDeployment(
+	ctx context.Context, p *platformv1alpha1.SkquadPlatform,
+) (bool, error) {
+	spec := p.Spec.Components.TerminalService
+	image := componentImage(p, repoTerminal, spec.ComponentSpec)
+	recording := spec.Recording
+	endpoint := recording.Endpoint
+	if endpoint == "" {
+		endpoint = "http://minio.minio.svc.cluster.local:9000"
+	}
+	bucket := recording.Bucket
+	if bucket == "" {
+		bucket = "skquad-terminal-recordings"
+	}
+
+	dep := &appsv1.Deployment{
+		ObjectMeta: metav1.ObjectMeta{Name: terminalServiceName(p), Namespace: terminalNamespaceName(p)},
+	}
+	if _, err := controllerutil.CreateOrUpdate(ctx, r.Client, dep, func() error {
+		dep.Labels = labelsFor(p, ComponentTerminalService)
+		dep.Spec.Replicas = ptrTo(int32(1))
+		dep.Spec.RevisionHistoryLimit = ptrTo(int32(3))
+		dep.Spec.Selector = &metav1.LabelSelector{MatchLabels: selectorFor(p, ComponentTerminalService)}
+		dep.Spec.Template.Labels = labelsFor(p, ComponentTerminalService)
+		dep.Spec.Template.Spec.EnableServiceLinks = ptrTo(false)
+		dep.Spec.Template.Spec.AutomountServiceAccountToken = ptrTo(false)
+		dep.Spec.Template.Spec.SecurityContext = &corev1.PodSecurityContext{
+			RunAsNonRoot:   ptrTo(true),
+			RunAsUser:      ptrTo(int64(10001)),
+			RunAsGroup:     ptrTo(int64(10001)),
+			SeccompProfile: &corev1.SeccompProfile{Type: corev1.SeccompProfileTypeRuntimeDefault},
+		}
+		dep.Spec.Template.Spec.NodeSelector = spec.NodeSelector
+		dep.Spec.Template.Spec.Tolerations = spec.Tolerations
+		dep.Spec.Template.Spec.Volumes = []corev1.Volume{
+			{Name: "step-provisioner-secret", VolumeSource: corev1.VolumeSource{Secret: &corev1.SecretVolumeSource{
+				SecretName:  stepCAPasswordsName(p),
+				DefaultMode: ptrTo(int32(0400)),
+			}}},
+			{Name: "tmp", VolumeSource: corev1.VolumeSource{EmptyDir: &corev1.EmptyDirVolumeSource{}}},
+		}
+		dep.Spec.Template.Spec.Containers = []corev1.Container{{
+			Name:            "terminal-service",
+			Image:           image,
+			ImagePullPolicy: pullPolicy(image),
+			Ports: []corev1.ContainerPort{{
+				Name: "http", ContainerPort: terminalServicePort, Protocol: corev1.ProtocolTCP,
+			}},
+			Env: []corev1.EnvVar{
+				{Name: "SKQUAD_TERMINAL_PORT", Value: "8091"},
+				secretEnv("SKQUAD_TERMINAL_INTERNAL_TOKEN", terminalTokenSecretName(p), "token"),
+				{Name: "SKQUAD_STEP_CA_URL", Value: stepCAURL(p)},
+				{Name: "SKQUAD_STEP_CA_PROVISIONER", Value: stepCAProvisioner},
+				{Name: "SKQUAD_STEP_CA_PROVISIONER_PASSWORD_FILE", Value: "/secrets/step/provisioner-password.txt"},
+				{Name: "SKQUAD_RECORDING_S3_ENDPOINT", Value: endpoint},
+				{Name: "SKQUAD_RECORDING_S3_BUCKET", Value: bucket},
+				secretEnv("SKQUAD_RECORDING_S3_ACCESS_KEY", terminalRecordingSecretName(p), "access-key"),
+				secretEnv("SKQUAD_RECORDING_S3_SECRET_KEY", terminalRecordingSecretName(p), "secret-key"),
+				{Name: "SKQUAD_RECORDING_S3_FORCE_PATH_STYLE", Value: "true"},
+				{Name: "SKQUAD_TERMINAL_MAX_SESSIONS", Value: "8"},
+				{Name: "SKQUAD_TERMINAL_SESSION_IDLE_TIMEOUT_SECONDS", Value: "1800"},
+			},
+			ReadinessProbe: &corev1.Probe{
+				ProbeHandler:        httpProbe("/readyz", "http"),
+				InitialDelaySeconds: 3,
+				PeriodSeconds:       5,
+			},
+			LivenessProbe: &corev1.Probe{
+				ProbeHandler:        httpProbe("/healthz", "http"),
+				InitialDelaySeconds: 10,
+				PeriodSeconds:       15,
+			},
+			VolumeMounts: []corev1.VolumeMount{
+				{Name: "step-provisioner-secret", MountPath: "/secrets/step", ReadOnly: true},
+				{Name: "tmp", MountPath: "/tmp"},
+			},
+			SecurityContext: &corev1.SecurityContext{
+				AllowPrivilegeEscalation: ptrTo(false),
+				ReadOnlyRootFilesystem:   ptrTo(true),
+				RunAsNonRoot:             ptrTo(true),
+				Capabilities:             &corev1.Capabilities{Drop: []corev1.Capability{"ALL"}},
+			},
+			Resources: withMemoryDefaults(spec.Resources, "128Mi", "512Mi"),
+		}}
+		return nil
+	}); err != nil {
+		return false, err
+	}
+	return deploymentReadyByKey(ctx, r.Client, types.NamespacedName{
+		Name: terminalServiceName(p), Namespace: terminalNamespaceName(p),
+	})
+}
+
+func (r *SkquadPlatformReconciler) removeTerminalService(
+	ctx context.Context, p *platformv1alpha1.SkquadPlatform,
+) error {
+	if err := r.deleteOwned(ctx, p, terminalTokenSecretName(p), &corev1.Secret{}); err != nil {
+		return err
+	}
+	return r.deleteQuarantineNamespace(ctx, terminalNamespaceName(p))
+}

@@ -18,6 +18,7 @@ package controller
 
 import (
 	"context"
+	"encoding/json"
 
 	appsv1 "k8s.io/api/apps/v1"
 	corev1 "k8s.io/api/core/v1"
@@ -59,9 +60,22 @@ func (r *SkquadPlatformReconciler) ensureOperatorRBAC(
 	role := &rbacv1.ClusterRole{ObjectMeta: metav1.ObjectMeta{Name: name}}
 	if _, err := controllerutil.CreateOrUpdate(ctx, r.Client, role, func() error {
 		role.Labels = labelsFor(p, ComponentOperator)
-		role.Rules = skquadOperatorRules()
+		role.Rules = skquadOperatorRules(p)
 		return nil
 	}); err != nil {
+		return err
+	}
+
+	squadBrowser := &rbacv1.ClusterRole{ObjectMeta: metav1.ObjectMeta{Name: squadBrowserClusterRoleName(p)}}
+	if browserServiceEnabled(p) {
+		if _, err := controllerutil.CreateOrUpdate(ctx, r.Client, squadBrowser, func() error {
+			squadBrowser.Labels = labelsFor(p, ComponentOperator)
+			squadBrowser.Rules = browserWorkloadRules()
+			return nil
+		}); err != nil {
+			return err
+		}
+	} else if err := client.IgnoreNotFound(r.Delete(ctx, squadBrowser)); err != nil {
 		return err
 	}
 
@@ -122,13 +136,7 @@ func (r *SkquadPlatformReconciler) ensureOperatorDeployment(
 				ContainerPort: 8081,
 				Protocol:      corev1.ProtocolTCP,
 			}},
-			Env: []corev1.EnvVar{
-				{Name: "SKQUAD_NAMESPACE", Value: p.Namespace},
-				{Name: "SKQUAD_API_SERVER_SERVICE_ACCOUNT_NAME", Value: apiServerName(p)},
-				{Name: "SKQUAD_AGENT_IMAGE", Value: componentImage(p, repoAgentRuntime, platformv1alpha1.ComponentSpec{})},
-				{Name: envControlPlaneURL, Value: apiServerURL(p)},
-				{Name: "SKQUAD_EMBEDDER_NAMESPACE", Value: p.Namespace},
-			},
+			Env:       skquadOperatorEnv(p),
 			Resources: withMemoryDefaults(spec.Resources, "64Mi", "256Mi"),
 			LivenessProbe: &corev1.Probe{
 				ProbeHandler:        httpProbe("/healthz", "health"),
@@ -150,7 +158,42 @@ func (r *SkquadPlatformReconciler) ensureOperatorDeployment(
 	return deploymentReadyByKey(ctx, r.Client, client.ObjectKeyFromObject(dep))
 }
 
-func skquadOperatorRules() []rbacv1.PolicyRule {
+func skquadOperatorEnv(p *platformv1alpha1.SkquadPlatform) []corev1.EnvVar {
+	env := []corev1.EnvVar{
+		{Name: "SKQUAD_NAMESPACE", Value: p.Namespace},
+		{Name: "SKQUAD_API_SERVER_SERVICE_ACCOUNT_NAME", Value: apiServerName(p)},
+		{Name: "SKQUAD_AGENT_IMAGE", Value: componentImage(p, repoAgentRuntime, platformv1alpha1.ComponentSpec{})},
+		{Name: envControlPlaneURL, Value: apiServerURL(p)},
+		{Name: "SKQUAD_EMBEDDER_NAMESPACE", Value: p.Namespace},
+	}
+	if browserServiceEnabled(p) {
+		env = append(env,
+			corev1.EnvVar{Name: "SKQUAD_BROWSER_NAMESPACE", Value: browserNamespaceName(p)},
+			corev1.EnvVar{Name: "SKQUAD_BROWSER_NAME_PREFIX", Value: "browser-"},
+			corev1.EnvVar{Name: "SKQUAD_BROWSER_PER_AGENT_NAMESPACE", Value: "browser"},
+			corev1.EnvVar{Name: "SKQUAD_OPERATOR_SERVICE_ACCOUNT_NAME", Value: skquadOperatorName(p)},
+		)
+	}
+	if agentEgressEnabled(p) {
+		env = append(env,
+			corev1.EnvVar{Name: "SKQUAD_AGENT_EGRESS_PROXY_URL", Value: httpProxyURL(p)},
+			corev1.EnvVar{Name: "SKQUAD_AGENT_EGRESS_PROXY_NAMESPACE", Value: egressNamespaceName(p)},
+			corev1.EnvVar{Name: "SKQUAD_AGENT_EGRESS_PROXY_POD_LABELS", Value: httpProxyPodLabelsJSON(p)},
+		)
+	}
+	return env
+}
+
+func httpProxyPodLabelsJSON(p *platformv1alpha1.SkquadPlatform) string {
+	labels, _ := json.Marshal(selectorFor(p, ComponentHTTPProxy))
+	return string(labels)
+}
+
+func skquadOperatorRules(p *platformv1alpha1.SkquadPlatform) []rbacv1.PolicyRule {
+	bindable := []string{agentWorkspaceExecRole}
+	if browserServiceEnabled(p) {
+		bindable = append(bindable, squadBrowserClusterRoleName(p))
+	}
 	return []rbacv1.PolicyRule{
 		{
 			APIGroups: []string{"skquad.io"},
@@ -216,7 +259,7 @@ func skquadOperatorRules() []rbacv1.PolicyRule {
 		{
 			APIGroups:     []string{"rbac.authorization.k8s.io"},
 			Resources:     []string{"clusterroles"},
-			ResourceNames: []string{agentWorkspaceExecRole},
+			ResourceNames: bindable,
 			Verbs:         []string{"get", "bind"},
 		},
 	}

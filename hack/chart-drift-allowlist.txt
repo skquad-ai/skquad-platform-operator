@@ -6,56 +6,34 @@
 # yet decided whether the operator should set it. Delete lines as they are
 # wired up.
 
-# The operator does not reconcile the browser service yet.
-SKQUAD_BROWSER_EXECUTABLE browser service not reconciled yet
-SKQUAD_BROWSER_IDLE_CAP_MINUTES browser service not reconciled yet
-SKQUAD_BROWSER_IMAGE_PULL_POLICY browser service not reconciled yet
-SKQUAD_BROWSER_INTERNAL_TOKEN browser service not reconciled yet
-SKQUAD_BROWSER_MAX_LIFETIME_HOURS browser service not reconciled yet
-SKQUAD_BROWSER_MAX_PER_SQUAD browser service not reconciled yet
-SKQUAD_BROWSER_NAMESPACE browser service not reconciled yet
-SKQUAD_BROWSER_NAME_PREFIX browser service not reconciled yet
-SKQUAD_BROWSER_NODE_SELECTOR browser service not reconciled yet
-SKQUAD_BROWSER_PER_AGENT browser service not reconciled yet
-SKQUAD_BROWSER_PORT browser service not reconciled yet
-SKQUAD_BROWSER_PRIORITY_CLASS browser service not reconciled yet
-SKQUAD_BROWSER_RESOURCES browser service not reconciled yet
-SKQUAD_BROWSER_RUNTIME_CLASS browser service not reconciled yet
-SKQUAD_BROWSER_SERVICE_IMAGE browser service not reconciled yet
-SKQUAD_BROWSER_SHARED_PROXY_URL browser service not reconciled yet
-SKQUAD_BROWSER_TOKEN_KEY browser service not reconciled yet
-SKQUAD_BROWSER_TOKEN_KEY_PREVIOUS browser service not reconciled yet
-SKQUAD_BROWSER_TOLERATIONS browser service not reconciled yet
-SKQUAD_BROWSER_PER_AGENT_NAMESPACE browser service not reconciled yet
-SKQUAD_BROWSER_PROXY_NAMESPACE browser service not reconciled yet
-SKQUAD_BROWSER_PROXY_POD_LABELS browser service not reconciled yet
-SKQUAD_OPERATOR_SERVICE_ACCOUNT_NAME browser service not reconciled yet (the operator's browser binding subject)
+# Per-agent browser pods (ADR-0030) are not reconciled; only the shared
+# browser service is.
+SKQUAD_BROWSER_EXECUTABLE per-agent browsers not reconciled
+SKQUAD_BROWSER_IDLE_CAP_MINUTES per-agent browsers not reconciled
+SKQUAD_BROWSER_IMAGE_PULL_POLICY per-agent browsers not reconciled
+SKQUAD_BROWSER_MAX_LIFETIME_HOURS per-agent browsers not reconciled
+SKQUAD_BROWSER_MAX_PER_SQUAD per-agent browsers not reconciled
+SKQUAD_BROWSER_NODE_SELECTOR per-agent browsers not reconciled
+SKQUAD_BROWSER_PER_AGENT per-agent browsers not reconciled
+SKQUAD_BROWSER_PORT per-agent browsers not reconciled
+SKQUAD_BROWSER_PRIORITY_CLASS per-agent browsers not reconciled
+SKQUAD_BROWSER_RESOURCES per-agent browsers not reconciled
+SKQUAD_BROWSER_RUNTIME_CLASS per-agent browsers not reconciled
+SKQUAD_BROWSER_SERVICE_IMAGE per-agent browsers not reconciled
+SKQUAD_BROWSER_SHARED_PROXY_URL per-agent browsers not reconciled
+SKQUAD_BROWSER_TOKEN_KEY per-agent browsers not reconciled
+SKQUAD_BROWSER_TOKEN_KEY_PREVIOUS per-agent browsers not reconciled
+SKQUAD_BROWSER_TOLERATIONS per-agent browsers not reconciled
+SKQUAD_BROWSER_PROXY_NAMESPACE per-agent browsers not reconciled
+SKQUAD_BROWSER_PROXY_POD_LABELS per-agent browsers not reconciled
 
-# The operator does not reconcile the terminal service yet.
-SKQUAD_DRIFT_CERT_TTL_SECONDS terminal service not reconciled yet
-SKQUAD_DRIFT_CHECK_TIMEOUT_SECONDS terminal service not reconciled yet
-SKQUAD_DRIFT_INGEST_TOKEN terminal service not reconciled yet
-SKQUAD_DRIFT_PLAYBOOK terminal service not reconciled yet
-SKQUAD_DRIFT_SSH_KEY_FILE terminal service not reconciled yet
-SKQUAD_RECORDING_S3_ACCESS_KEY terminal service not reconciled yet
-SKQUAD_RECORDING_S3_BUCKET terminal service not reconciled yet
-SKQUAD_RECORDING_S3_ENDPOINT terminal service not reconciled yet
-SKQUAD_RECORDING_S3_FORCE_PATH_STYLE terminal service not reconciled yet
-SKQUAD_RECORDING_S3_SECRET_KEY terminal service not reconciled yet
-SKQUAD_STEP_CA_PROVISIONER terminal service not reconciled yet
-SKQUAD_STEP_CA_PROVISIONER_PASSWORD_FILE terminal service not reconciled yet
-SKQUAD_STEP_CA_URL terminal service not reconciled yet
-SKQUAD_TERMINAL_INTERNAL_TOKEN terminal service not reconciled yet
-SKQUAD_TERMINAL_MAX_SESSIONS terminal service not reconciled yet
-SKQUAD_TERMINAL_PORT terminal service not reconciled yet
-SKQUAD_TERMINAL_SERVICE_URL terminal service not reconciled yet
-SKQUAD_TERMINAL_SESSION_IDLE_TIMEOUT_SECONDS terminal service not reconciled yet
+# The terminal drift-check CronJob is not reconciled.
+SKQUAD_DRIFT_CERT_TTL_SECONDS terminal drift check not reconciled
+SKQUAD_DRIFT_CHECK_TIMEOUT_SECONDS terminal drift check not reconciled
+SKQUAD_DRIFT_INGEST_TOKEN terminal drift check not reconciled
+SKQUAD_DRIFT_PLAYBOOK terminal drift check not reconciled
+SKQUAD_DRIFT_SSH_KEY_FILE terminal drift check not reconciled
 
-# The operator does not reconcile the agent egress proxy yet.
-SKQUAD_AGENT_EGRESS_PROXY_NAMESPACE agent egress proxy not reconciled yet
-SKQUAD_AGENT_EGRESS_PROXY_POD_LABELS agent egress proxy not reconciled yet
-SKQUAD_AGENT_EGRESS_PROXY_URL agent egress proxy not reconciled yet
-SKQUAD_AGENT_EGRESS_ENABLED agent egress proxy not reconciled yet (the console's egress indicator)
 
 # Set by the chart, not by the operator.
 SKQUAD_AGENT_BUILTIN_TOOLS_ENABLED not reviewed

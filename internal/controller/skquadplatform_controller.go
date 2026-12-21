@@ -68,7 +68,11 @@ type SkquadPlatformReconciler struct {
 // +kubebuilder:rbac:groups=skquad.io,resources=squads;agents,verbs=get;list;watch;create;update;patch;delete
 // +kubebuilder:rbac:groups=skquad.io,resources=squads/status;agents/status,verbs=get;update;patch
 // +kubebuilder:rbac:groups=authentication.k8s.io,resources=tokenreviews,verbs=create
-// +kubebuilder:rbac:groups=rbac.authorization.k8s.io,resources=clusterroles,resourceNames=skquad-api-agent-workspace-exec,verbs=bind
+// +kubebuilder:rbac:groups=rbac.authorization.k8s.io,resources=clusterroles,verbs=bind
+// +kubebuilder:rbac:groups=autoscaling,resources=horizontalpodautoscalers,verbs=get;list;watch;create;update;patch;delete
+// +kubebuilder:rbac:groups="",resources=pods/log,verbs=get
+// +kubebuilder:rbac:groups="",resources=events,verbs=get;list
+// +kubebuilder:rbac:groups=argoproj.io,resources=applications,verbs=get;list;patch
 
 func (r *SkquadPlatformReconciler) Reconcile(ctx context.Context, req ctrl.Request) (ctrl.Result, error) {
 	res, err := r.reconcilePhases(ctx, req)
@@ -201,11 +205,68 @@ func (r *SkquadPlatformReconciler) reconcilePhases(ctx context.Context, req ctrl
 	}
 	status.add(ComponentOperator, operatorReady)
 
-	if !operatorReady {
+	extrasReady, err := r.reconcileExtras(ctx, &platform, status)
+	if err != nil {
+		return ctrl.Result{}, fmt.Errorf("extras phase: %w", err)
+	}
+
+	if !operatorReady || !extrasReady {
 		return r.waitAt(ctx, &platform, status, platformv1alpha1.PhaseExtras)
 	}
 
 	return r.finish(ctx, &platform, status, platformv1alpha1.PhaseReady)
+}
+
+func (r *SkquadPlatformReconciler) reconcileExtras(
+	ctx context.Context, p *platformv1alpha1.SkquadPlatform, status *statusBuilder,
+) (bool, error) {
+	ready := true
+
+	if httpProxyEnabled(p) {
+		proxyReady, err := r.reconcileHTTPProxy(ctx, p)
+		if err != nil {
+			return false, fmt.Errorf("http proxy: %w", err)
+		}
+		status.add(ComponentHTTPProxy, proxyReady)
+		ready = ready && proxyReady
+	} else if err := r.removeHTTPProxy(ctx, p); err != nil {
+		return false, fmt.Errorf("http proxy: %w", err)
+	}
+
+	if browserServiceEnabled(p) {
+		browserReady, err := r.reconcileBrowserService(ctx, p)
+		if err != nil {
+			return false, fmt.Errorf("browser service: %w", err)
+		}
+		status.add(ComponentBrowserService, browserReady)
+		ready = ready && browserReady
+	} else if err := r.removeBrowserService(ctx, p); err != nil {
+		return false, fmt.Errorf("browser service: %w", err)
+	}
+
+	if terminalServiceEnabled(p) {
+		terminalReady, err := r.reconcileTerminalService(ctx, p)
+		if err != nil {
+			return false, fmt.Errorf("terminal service: %w", err)
+		}
+		status.add(ComponentTerminalService, terminalReady)
+		ready = ready && terminalReady
+	} else if err := r.removeTerminalService(ctx, p); err != nil {
+		return false, fmt.Errorf("terminal service: %w", err)
+	}
+
+	if k8sMcpEnabled(p) {
+		mcpReady, err := r.reconcileK8sMcp(ctx, p)
+		if err != nil {
+			return false, fmt.Errorf("k8s mcp: %w", err)
+		}
+		status.add(ComponentK8sMcp, mcpReady)
+		ready = ready && mcpReady
+	} else if err := r.removeK8sMcp(ctx, p); err != nil {
+		return false, fmt.Errorf("k8s mcp: %w", err)
+	}
+
+	return ready, nil
 }
 
 const clusterScopedFinalizer = "platform.skquad.ai/cluster-scoped-rbac"
@@ -217,7 +278,7 @@ func (r *SkquadPlatformReconciler) finalize(
 		return ctrl.Result{}, nil
 	}
 
-	for _, name := range []string{apiServerTokenReviewName(p), skquadOperatorClusterRoleName(p)} {
+	for _, name := range []string{apiServerTokenReviewName(p), skquadOperatorClusterRoleName(p), httpProxyCallersName(p)} {
 		binding := &rbacv1.ClusterRoleBinding{ObjectMeta: metav1.ObjectMeta{Name: name}}
 		if err := client.IgnoreNotFound(r.Delete(ctx, binding)); err != nil {
 			return ctrl.Result{}, err
@@ -226,6 +287,24 @@ func (r *SkquadPlatformReconciler) finalize(
 		if err := client.IgnoreNotFound(r.Delete(ctx, role)); err != nil {
 			return ctrl.Result{}, err
 		}
+	}
+	browserRole := &rbacv1.ClusterRole{ObjectMeta: metav1.ObjectMeta{Name: squadBrowserClusterRoleName(p)}}
+	if err := client.IgnoreNotFound(r.Delete(ctx, browserRole)); err != nil {
+		return ctrl.Result{}, err
+	}
+
+	for _, ns := range []string{browserNamespaceName(p), egressNamespaceName(p), terminalNamespaceName(p)} {
+		if err := r.deleteQuarantineNamespace(ctx, ns); err != nil {
+			return ctrl.Result{}, err
+		}
+	}
+
+	never := func(string) bool { return false }
+	if err := r.cleanStaleK8sMcpRBAC(ctx, p, k8sMcpReaderName(p), never); err != nil {
+		return ctrl.Result{}, err
+	}
+	if err := r.cleanStaleK8sMcpRBAC(ctx, p, k8sMcpArgoRoleName(p), never); err != nil {
+		return ctrl.Result{}, err
 	}
 
 	var platforms platformv1alpha1.SkquadPlatformList

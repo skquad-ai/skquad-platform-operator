@@ -26,6 +26,8 @@ import (
 	rbacv1 "k8s.io/api/rbac/v1"
 	metav1 "k8s.io/apimachinery/pkg/apis/meta/v1"
 	"k8s.io/apimachinery/pkg/util/yaml"
+
+	platformv1alpha1 "github.com/skquad-ai/skquad-platform-operator/api/v1alpha1"
 )
 
 // Kubernetes will not let a controller grant a right it does not itself
@@ -46,13 +48,43 @@ var _ = Describe("RBAC escalation", func() {
 	})
 
 	It("holds every rule it grants the skquad operator", func() {
-		for _, want := range skquadOperatorRules() {
+		p := &platformv1alpha1.SkquadPlatform{}
+		p.Name = "esc"
+		p.Spec.Profile = platformv1alpha1.ProfileStandard
+		for _, want := range skquadOperatorRules(p) {
 			expectCovered(held, want)
 		}
 	})
 
 	It("holds every rule it grants the agent workspace role", func() {
 		for _, want := range agentWorkspaceRules() {
+			expectCovered(held, want)
+		}
+	})
+
+	It("holds every rule it grants the http proxy", func() {
+		for _, want := range httpProxyCallersRules() {
+			expectCovered(held, want)
+		}
+	})
+
+	It("holds every rule it grants the k8s mcp server", func() {
+		for _, want := range k8sMcpReaderRules() {
+			expectCovered(held, want)
+		}
+		for _, want := range k8sMcpArgoRules([]string{"demo-app"}) {
+			expectCovered(held, want)
+		}
+	})
+
+	It("holds every rule it grants the api server over quarantined workloads", func() {
+		for _, want := range apiServerStatusRules("esc-browser-service") {
+			expectCovered(held, want)
+		}
+	})
+
+	It("holds every rule it grants the skquad operator over browser workloads", func() {
+		for _, want := range browserWorkloadRules() {
 			expectCovered(held, want)
 		}
 	})

@@ -34,7 +34,13 @@ const (
 	repoWeb          = "skquad-web"
 	repoEmbedder     = "skquad-embedder"
 	repoOperator     = "skquad-operator"
+	repoBrowser      = "skquad-browser-service"
+	repoHTTPProxy    = "skquad-http-proxy"
+	repoTerminal     = "skquad-terminal-service"
+	repoK8sMcp       = "skquad-k8s-mcp"
 )
+
+const stepCAImage = "smallstep/step-ca:0.28.2"
 
 const defaultRegistry = "ghcr.io/skquad-ai"
 

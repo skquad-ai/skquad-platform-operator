@@ -361,6 +361,7 @@ func (r *SkquadPlatformReconciler) apiServerEnv(p *platformv1alpha1.SkquadPlatfo
 		secretEnv("SKQUAD_GATEWAY_CALLBACK_TOKEN", masterKeyName, masterKeyKey),
 		secretEnv("SKQUAD_DATABASE_URL", dbName, dbKey),
 		{Name: "SKQUAD_MEMORY_EMBEDDINGS_ENABLED", Value: strconv.FormatBool(embedderEnabled(p))},
+		{Name: "SKQUAD_AGENT_EGRESS_ENABLED", Value: strconv.FormatBool(agentEgressEnabled(p))},
 	}
 
 	if embedderEnabled(p) {

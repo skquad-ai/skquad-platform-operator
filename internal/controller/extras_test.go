@@ -43,6 +43,13 @@ var _ = Describe("A platform that converges", func() {
 		return types.NamespacedName{Name: n, Namespace: "default"}
 	}
 
+	core := func() *platformv1alpha1.SkquadPlatform {
+		p := validPlatform(name)
+		p.Spec.Components.BrowserService.Enabled = ptrTo(false)
+		p.Spec.Components.TerminalService.Enabled = ptrTo(false)
+		return p
+	}
+
 	driveToReady := func(p *platformv1alpha1.SkquadPlatform) {
 		GinkgoHelper()
 		Expect(k8sClient.Create(ctx, p)).To(Succeed())
@@ -76,7 +83,7 @@ var _ = Describe("A platform that converges", func() {
 	})
 
 	It("reaches Ready and stops asking to be looked at again", func() {
-		driveToReady(validPlatform(name))
+		driveToReady(core())
 
 		result, err := reconcileOnce(ctx, key)
 		Expect(err).NotTo(HaveOccurred())
@@ -91,7 +98,7 @@ var _ = Describe("A platform that converges", func() {
 	})
 
 	It("gives the skquad operator bind on one role and no other", func() {
-		driveToReady(validPlatform(name))
+		driveToReady(core())
 
 		var role rbacv1.ClusterRole
 		Expect(k8sClient.Get(ctx, types.NamespacedName{
@@ -111,7 +118,7 @@ var _ = Describe("A platform that converges", func() {
 	})
 
 	It("lets the skquad operator manage the squad quota", func() {
-		driveToReady(validPlatform(name))
+		driveToReady(core())
 
 		var role rbacv1.ClusterRole
 		Expect(k8sClient.Get(ctx, types.NamespacedName{
@@ -139,7 +146,7 @@ var _ = Describe("A platform that converges", func() {
 	})
 
 	It("drops back out of Ready when a component stops being ready", func() {
-		driveToReady(validPlatform(name))
+		driveToReady(core())
 		_, err := reconcileOnce(ctx, key)
 		Expect(err).NotTo(HaveOccurred())
 
@@ -160,7 +167,7 @@ var _ = Describe("A platform that converges", func() {
 	})
 
 	It("removes both cluster-scoped bindings when the platform goes", func() {
-		driveToReady(validPlatform(name))
+		driveToReady(core())
 
 		for _, n := range []string{"default:" + name + "-api-server", "default:" + name + "-operator"} {
 			var binding rbacv1.ClusterRoleBinding
@@ -181,7 +188,7 @@ var _ = Describe("A platform that converges", func() {
 	})
 
 	It("keeps the shared workspace role while another platform uses it", func() {
-		driveToReady(validPlatform(name))
+		driveToReady(core())
 
 		other := validPlatform("extras-other")
 		Expect(k8sClient.Create(ctx, other)).To(Succeed())
@@ -200,7 +207,7 @@ var _ = Describe("A platform that converges", func() {
 	})
 
 	It("converges from a half-finished install", func() {
-		Expect(k8sClient.Create(ctx, validPlatform(name))).To(Succeed())
+		Expect(k8sClient.Create(ctx, core())).To(Succeed())
 		_, err := reconcileOnce(ctx, key)
 		Expect(err).NotTo(HaveOccurred())
 

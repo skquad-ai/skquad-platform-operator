@@ -40,30 +40,57 @@ var _ = Describe("Profiles", func() {
 		Expect(agentEgressEnabled(p)).To(BeFalse())
 	})
 
-	It("adds the tool plane and embedder at standard", func() {
+	It("adds the tool plane, embedder, browser and terminal at standard", func() {
 		p := withProfile(platformv1alpha1.ProfileStandard)
 		Expect(webConsoleEnabled(p)).To(BeTrue())
 		Expect(toolPlaneEnabled(p)).To(BeTrue())
 		Expect(embedderEnabled(p)).To(BeTrue())
+		Expect(browserServiceEnabled(p)).To(BeTrue())
+		Expect(terminalServiceEnabled(p)).To(BeTrue())
+		Expect(httpProxyEnabled(p)).To(BeTrue())
 	})
 
-	It("keeps the quarantined services and k8s-mcp off at every profile", func() {
-		for _, profile := range []platformv1alpha1.Profile{
-			platformv1alpha1.ProfileMinimal,
-			platformv1alpha1.ProfileStandard,
-		} {
-			p := withProfile(profile)
-			Expect(browserServiceEnabled(p)).To(BeFalse(), string(profile))
-			Expect(terminalServiceEnabled(p)).To(BeFalse(), string(profile))
-			Expect(agentEgressEnabled(p)).To(BeFalse(), string(profile))
-			Expect(k8sMcpEnabled(p)).To(BeFalse(), string(profile))
-		}
+	It("holds agent egress until the spoof drill is recorded", func() {
+		p := withProfile(platformv1alpha1.ProfileStandard)
+		Expect(agentEgressEnabled(p)).To(BeFalse())
+
+		p.Spec.Components.AgentEgress.SpoofDrillPassedOn = "2026-12-21"
+		Expect(agentEgressEnabled(p)).To(BeTrue())
+
+		minimal := withProfile(platformv1alpha1.ProfileMinimal)
+		minimal.Spec.Components.AgentEgress.SpoofDrillPassedOn = "2026-12-21"
+		Expect(agentEgressEnabled(minimal)).To(BeFalse())
+	})
+
+	It("holds k8s-mcp until a scope names what it may touch", func() {
+		p := withProfile(platformv1alpha1.ProfileStandard)
+		Expect(k8sMcpEnabled(p)).To(BeFalse())
+
+		p.Spec.Components.K8sMcp.Namespaces = []string{"demo"}
+		Expect(k8sMcpEnabled(p)).To(BeTrue())
+
+		argoOnly := withProfile(platformv1alpha1.ProfileStandard)
+		argoOnly.Spec.Components.K8sMcp.ArgoCDApps = []string{"demo-app"}
+		Expect(k8sMcpEnabled(argoOnly)).To(BeTrue())
+
+		minimal := withProfile(platformv1alpha1.ProfileMinimal)
+		minimal.Spec.Components.K8sMcp.Namespaces = []string{"demo"}
+		Expect(k8sMcpEnabled(minimal)).To(BeFalse())
 	})
 
 	It("still turns a quarantined service on by its own switch", func() {
-		p := withProfile(platformv1alpha1.ProfileStandard)
+		p := withProfile(platformv1alpha1.ProfileMinimal)
 		p.Spec.Components.AgentEgress.Enabled = ptrTo(true)
+		p.Spec.Components.AgentEgress.SpoofDrillPassedOn = "2026-12-21"
 		Expect(agentEgressEnabled(p)).To(BeTrue())
+		Expect(httpProxyEnabled(p)).To(BeTrue())
+
+		off := withProfile(platformv1alpha1.ProfileStandard)
+		off.Spec.Components.BrowserService.Enabled = ptrTo(false)
+		off.Spec.Components.TerminalService.Enabled = ptrTo(false)
+		Expect(browserServiceEnabled(off)).To(BeFalse())
+		Expect(terminalServiceEnabled(off)).To(BeFalse())
+		Expect(httpProxyEnabled(off)).To(BeFalse())
 	})
 
 	It("lets a component override the profile in both directions", func() {
@@ -86,6 +113,7 @@ var _ = Describe("Profiles", func() {
 		p := validPlatform("prof")
 		p.Spec.Profile = ""
 		Expect(webConsoleEnabled(p)).To(BeTrue())
-		Expect(browserServiceEnabled(p)).To(BeFalse())
+		Expect(toolPlaneEnabled(p)).To(BeTrue())
+		Expect(browserServiceEnabled(p)).To(BeTrue())
 	})
 })

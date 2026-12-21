@@ -62,8 +62,11 @@ it installs, and reconciles squads and agents.
 There are two profiles. `minimal` is the smallest thing that is still a
 platform — the console and agents work, and it needs no NetworkPolicy
 enforcement, so it installs on any CNI, kind and minikube included.
-`standard` adds the tool gateway, whose fence canary only passes on a CNI
-that enforces NetworkPolicy, and memory search.
+`standard` is the whole platform: the tool gateway, whose fence canary only
+passes on a CNI that enforces NetworkPolicy, memory search, and the
+quarantined services -- a shared browser and a terminal service, each in a
+namespace of its own that default-deny policies seal off, with an HTTP proxy
+as the browser's only way out.
 
 | Component | What it does | `minimal` | `standard` (default) |
 | --- | --- | :---: | :---: |
@@ -73,11 +76,39 @@ that enforces NetworkPolicy, and memory search.
 | Web console | The UI | ✓ | ✓ |
 | Tool gateway | MCP tools for agents | | ✓ |
 | Embedder | Vector embeddings for memory search (amd64 only) | | ✓ |
+| Browser service | Shared headless browser, quarantined, egress via proxy only | | ✓ |
+| Terminal service | SSH sessions via short-lived step-ca certificates, quarantined | | ✓ |
+| HTTP proxy | The quarantine's one door to the internet | | with browser or egress |
+| Agent egress proxy | Routes agent traffic through that proxy, per-squad host lists | | after the spoof drill |
+| Kubernetes MCP server | Read-only cluster and ArgoCD access for agents | | once scoped |
 
-No profile turns on the browser service, the terminal service, the agent
-egress proxy or the scoped Kubernetes MCP server: each needs namespaces and
-policies of its own, so each has its own `spec.components.<name>.enabled`
-switch.
+Two of those hold back until you decide something only you can check:
+
+- **Agent egress** identifies each caller by its pod IP, which is only safe
+  on a CNI that stops pods from forging source addresses. Upstream's
+  `scripts/security-drills/egress_spoof_drill.sh` proves that on a live
+  cluster; the operator cannot run it for you. Record the date it passed in
+  `spec.components.agentEgress.spoofDrillPassedOn: "2026-12-21"` and the
+  standard profile turns egress on. Without that field it stays off, and
+  setting `enabled: true` without it is rejected.
+- **The Kubernetes MCP server** fails closed when its scope is empty, so it
+  installs only once `spec.components.k8sMcp.namespaces` or `.argoCDApps`
+  names what agents may touch. Its RBAC is pinned to exactly that list --
+  reads in the named namespaces, ArgoCD sync patches on the named apps only:
+
+  ```yaml
+  components:
+    k8sMcp:
+      namespaces: [staging]
+      argoCDApps: [demo-app]
+  ```
+
+The terminal service streams session recordings to S3-compatible storage,
+`spec.components.terminalService.recording` says where (MinIO at
+`minio.minio` by default), and the credentials Secret
+(`<name>-terminal-service-recording` in the terminal namespace) is created
+empty for you to fill in. `sshEgressNetworks` lists the CIDRs sessions may
+SSH into; empty reaches nothing.
 
 ## Getting started
 

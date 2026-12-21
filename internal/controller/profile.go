@@ -51,17 +51,23 @@ func embedderEnabled(p *platformv1alpha1.SkquadPlatform) bool {
 }
 
 func browserServiceEnabled(p *platformv1alpha1.SkquadPlatform) bool {
-	return override(p.Spec.Components.BrowserService.Enabled, false)
+	return override(p.Spec.Components.BrowserService.Enabled, atLeastStandard(p))
 }
 
 func terminalServiceEnabled(p *platformv1alpha1.SkquadPlatform) bool {
-	return override(p.Spec.Components.TerminalService.Enabled, false)
+	return override(p.Spec.Components.TerminalService.Enabled, atLeastStandard(p))
 }
 
 func agentEgressEnabled(p *platformv1alpha1.SkquadPlatform) bool {
-	return override(p.Spec.Components.AgentEgress.Enabled, false)
+	return override(p.Spec.Components.AgentEgress.Enabled,
+		atLeastStandard(p) && p.Spec.Components.AgentEgress.SpoofDrillPassedOn != "")
+}
+
+func httpProxyEnabled(p *platformv1alpha1.SkquadPlatform) bool {
+	return browserServiceEnabled(p) || agentEgressEnabled(p)
 }
 
 func k8sMcpEnabled(p *platformv1alpha1.SkquadPlatform) bool {
-	return override(p.Spec.Components.K8sMcp.Enabled, false)
+	scoped := len(p.Spec.Components.K8sMcp.Namespaces) > 0 || len(p.Spec.Components.K8sMcp.ArgoCDApps) > 0
+	return override(p.Spec.Components.K8sMcp.Enabled, atLeastStandard(p) && scoped)
 }

@@ -53,6 +53,16 @@ func (r *SkquadPlatformReconciler) reconcileToolPlane(
 	if err := r.ensureToolGatewaySecret(ctx, p); err != nil {
 		return false, false, err
 	}
+	if browserServiceEnabled(p) {
+		if err := r.ensureInternalToken(ctx, p, browserTokenSecretName(p), ComponentBrowserService, ""); err != nil {
+			return false, false, err
+		}
+	}
+	if terminalServiceEnabled(p) {
+		if err := r.ensureInternalToken(ctx, p, terminalTokenSecretName(p), ComponentTerminalService, ""); err != nil {
+			return false, false, err
+		}
+	}
 	if err := r.ensureToolGatewayService(ctx, p); err != nil {
 		return false, false, err
 	}
@@ -173,7 +183,7 @@ func (r *SkquadPlatformReconciler) ensureToolGatewayPolicies(
 		egress.Labels = labelsFor(p, ComponentToolGateway)
 		egress.Spec.PodSelector = metav1.LabelSelector{MatchLabels: selectorFor(p, ComponentToolGateway)}
 		egress.Spec.PolicyTypes = []networkingv1.PolicyType{networkingv1.PolicyTypeEgress}
-		egress.Spec.Egress = []networkingv1.NetworkPolicyEgressRule{
+		rules := []networkingv1.NetworkPolicyEgressRule{
 			{
 				To: []networkingv1.NetworkPolicyPeer{{
 					NamespaceSelector: &metav1.LabelSelector{
@@ -198,19 +208,65 @@ func (r *SkquadPlatformReconciler) ensureToolGatewayPolicies(
 					{Protocol: ptrTo(corev1.ProtocolTCP), Port: ptrTo(intstr.FromInt32(apiServerInternalPort))},
 				},
 			},
-			{
+		}
+		if browserServiceEnabled(p) {
+			rules = append(rules, networkingv1.NetworkPolicyEgressRule{
 				To: []networkingv1.NetworkPolicyPeer{{
-					IPBlock: &networkingv1.IPBlock{
-						CIDR:   "0.0.0.0/0",
-						Except: clusterCIDRs(p),
+					NamespaceSelector: &metav1.LabelSelector{
+						MatchLabels: map[string]string{"kubernetes.io/metadata.name": browserNamespaceName(p)},
+					},
+					PodSelector: &metav1.LabelSelector{
+						MatchLabels: map[string]string{"app.kubernetes.io/component": ComponentBrowserService},
 					},
 				}},
 				Ports: []networkingv1.NetworkPolicyPort{
-					{Protocol: ptrTo(corev1.ProtocolTCP), Port: ptrTo(intstr.FromInt32(80))},
-					{Protocol: ptrTo(corev1.ProtocolTCP), Port: ptrTo(intstr.FromInt32(443))},
+					{Protocol: ptrTo(corev1.ProtocolTCP), Port: ptrTo(intstr.FromInt32(browserServicePort))},
 				},
-			},
+			})
 		}
+		if terminalServiceEnabled(p) {
+			rules = append(rules, networkingv1.NetworkPolicyEgressRule{
+				To: []networkingv1.NetworkPolicyPeer{{
+					NamespaceSelector: &metav1.LabelSelector{
+						MatchLabels: map[string]string{"kubernetes.io/metadata.name": terminalNamespaceName(p)},
+					},
+					PodSelector: &metav1.LabelSelector{
+						MatchLabels: map[string]string{"app.kubernetes.io/component": ComponentTerminalService},
+					},
+				}},
+				Ports: []networkingv1.NetworkPolicyPort{
+					{Protocol: ptrTo(corev1.ProtocolTCP), Port: ptrTo(intstr.FromInt32(terminalServicePort))},
+				},
+			})
+		}
+		if k8sMcpEnabled(p) {
+			rules = append(rules, networkingv1.NetworkPolicyEgressRule{
+				To: []networkingv1.NetworkPolicyPeer{{
+					NamespaceSelector: &metav1.LabelSelector{
+						MatchLabels: map[string]string{"kubernetes.io/metadata.name": p.Namespace},
+					},
+					PodSelector: &metav1.LabelSelector{
+						MatchLabels: selectorFor(p, ComponentK8sMcp),
+					},
+				}},
+				Ports: []networkingv1.NetworkPolicyPort{
+					{Protocol: ptrTo(corev1.ProtocolTCP), Port: ptrTo(intstr.FromInt32(k8sMcpPort))},
+				},
+			})
+		}
+		rules = append(rules, networkingv1.NetworkPolicyEgressRule{
+			To: []networkingv1.NetworkPolicyPeer{{
+				IPBlock: &networkingv1.IPBlock{
+					CIDR:   "0.0.0.0/0",
+					Except: clusterCIDRs(p),
+				},
+			}},
+			Ports: []networkingv1.NetworkPolicyPort{
+				{Protocol: ptrTo(corev1.ProtocolTCP), Port: ptrTo(intstr.FromInt32(80))},
+				{Protocol: ptrTo(corev1.ProtocolTCP), Port: ptrTo(intstr.FromInt32(443))},
+			},
+		})
+		egress.Spec.Egress = rules
 		return controllerutil.SetControllerReference(p, egress, r.Scheme)
 	})
 	if err != nil {
@@ -276,6 +332,28 @@ func (r *SkquadPlatformReconciler) ensureToolGatewayDeployment(
 				},
 			},
 		}}
+		env := []corev1.EnvVar{
+			{Name: "SKQUAD_TOOL_GATEWAY_ADDR", Value: fmt.Sprintf(":%d", toolGatewayPort)},
+			{Name: "SKQUAD_TOOL_GATEWAY_ENABLED", Value: "true"},
+			{Name: "SKQUAD_CP_INTERNAL_URL", Value: apiServerInternalURL(p)},
+			{Name: "SKQUAD_CP_TOKEN_FILE", Value: cpTokenPath},
+			{Name: "SKQUAD_TOOL_GATEWAY_AUDIT_SINK", Value: "stdout"},
+			{Name: "SKQUAD_TOOL_GATEWAY_BOUNDARY_VERIFIER", Value: "probe"},
+			{Name: "SKQUAD_TOOL_GATEWAY_BOUNDARY_CANARY", Value: fenceCanaryProbeTargets(p)},
+			{Name: "SKQUAD_TOOL_GATEWAY_BOUNDARY_PROBE_INTERVAL", Value: "10s"},
+			{Name: "SKQUAD_TOOL_GATEWAY_BOUNDARY_PROBE_TIMEOUT", Value: "2s"},
+			{Name: "SKQUAD_TOOL_GATEWAY_BOUNDARY_PROBE_REQUIRED", Value: "3"},
+			optionalSecretEnv("SKQUAD_GATEWAY_INTERNAL_TOKEN", tokenName, tokenKey),
+		}
+		if browserServiceEnabled(p) {
+			env = append(env,
+				optionalSecretEnv("SKQUAD_BROWSER_INTERNAL_TOKEN", browserTokenSecretName(p), "token"))
+		}
+		if terminalServiceEnabled(p) {
+			env = append(env,
+				corev1.EnvVar{Name: "SKQUAD_TERMINAL_SERVICE_URL", Value: terminalServiceURL(p)},
+				optionalSecretEnv("SKQUAD_TERMINAL_INTERNAL_TOKEN", terminalTokenSecretName(p), "token"))
+		}
 		dep.Spec.Template.Spec.Containers = []corev1.Container{{
 			Name:            "tool-gateway",
 			Image:           componentImage(p, repoToolGateway, spec.ComponentSpec),
@@ -285,19 +363,7 @@ func (r *SkquadPlatformReconciler) ensureToolGatewayDeployment(
 				ContainerPort: toolGatewayPort,
 				Protocol:      corev1.ProtocolTCP,
 			}},
-			Env: []corev1.EnvVar{
-				{Name: "SKQUAD_TOOL_GATEWAY_ADDR", Value: fmt.Sprintf(":%d", toolGatewayPort)},
-				{Name: "SKQUAD_TOOL_GATEWAY_ENABLED", Value: "true"},
-				{Name: "SKQUAD_CP_INTERNAL_URL", Value: apiServerInternalURL(p)},
-				{Name: "SKQUAD_CP_TOKEN_FILE", Value: cpTokenPath},
-				{Name: "SKQUAD_TOOL_GATEWAY_AUDIT_SINK", Value: "stdout"},
-				{Name: "SKQUAD_TOOL_GATEWAY_BOUNDARY_VERIFIER", Value: "probe"},
-				{Name: "SKQUAD_TOOL_GATEWAY_BOUNDARY_CANARY", Value: fenceCanaryProbeTargets(p)},
-				{Name: "SKQUAD_TOOL_GATEWAY_BOUNDARY_PROBE_INTERVAL", Value: "10s"},
-				{Name: "SKQUAD_TOOL_GATEWAY_BOUNDARY_PROBE_TIMEOUT", Value: "2s"},
-				{Name: "SKQUAD_TOOL_GATEWAY_BOUNDARY_PROBE_REQUIRED", Value: "3"},
-				optionalSecretEnv("SKQUAD_GATEWAY_INTERNAL_TOKEN", tokenName, tokenKey),
-			},
+			Env: env,
 			VolumeMounts: []corev1.VolumeMount{{
 				Name:      "cp-token",
 				MountPath: path.Dir(cpTokenPath),

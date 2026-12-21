@@ -78,9 +78,6 @@ step() { printf '\n%s==>%s %s%s%s\n' "$green" "$off" "$bold" "$*" "$off"; }
 warn() { printf '%s%s%s\n' "$yellow" "$*" "$off" >&2; }
 die()  { printf '%s%serror:%s %s\n' "$red" "$bold" "$off" "$*" >&2; exit 1; }
 
-# A script run as `curl | bash` has the script itself on stdin, so a prompt
-# has to come from the terminal directly. Without one -- CI, a pipeline --
-# there is nobody to ask, so the caller has to have said yes in advance.
 confirm() {
   local prompt="$1" reply
   [ "$ASSUME_YES" = "1" ] && return 0
@@ -126,8 +123,6 @@ fi
 if [ "$AUTH_MODE" = "oidc" ]; then
   [ -n "$OIDC_ISSUER" ]   || die "oidc mode needs SKQUAD_OIDC_ISSUER"
   [ -n "$OIDC_AUDIENCE" ] || die "oidc mode needs SKQUAD_OIDC_AUDIENCE"
-  # The operator rejects this combination too, but failing here costs the
-  # caller a second rather than a half-built platform.
   [ -n "$OIDC_ADMIN_GROUPS" ] || die \
     "oidc mode needs SKQUAD_OIDC_ADMIN_GROUPS: without it every user signs in as an ordinary user and nobody can administer the platform"
 fi
@@ -145,9 +140,6 @@ confirm "Install skquad into context '${CONTEXT}', namespace '${NAMESPACE}'?" \
   "no terminal to confirm on; set SKQUAD_YES=1 if you are sure about context '${CONTEXT}'"
 
 step "Installing the operator"
-# The release workflow attaches install.yaml to each release, with the
-# operator image of that release written into it. 'latest' resolves to the
-# newest release; a tag pins it.
 if [ -z "$MANIFEST" ]; then
   if [ "$REF" = "latest" ]; then
     MANIFEST="${REPO_URL}/releases/latest/download/install.yaml"
@@ -161,9 +153,6 @@ kubectl apply --server-side -f "$MANIFEST" \
 
 if [ -n "$OPERATOR_IMAGE" ]; then
   say "  operator image: ${OPERATOR_IMAGE}"
-  # Someone naming their own image usually built it and put it on the
-  # nodes, so a forced pull would look for a registry that has never heard
-  # of it. Trust what is on the node when it is already there.
   kubectl -n "$OPERATOR_NAMESPACE" patch deployment/skquad-platform-operator-controller-manager \
     --type=json -p "$(printf '%s' '[
       {"op":"replace","path":"/spec/template/spec/containers/0/image","value":"'"$OPERATOR_IMAGE"'"},
@@ -172,9 +161,6 @@ if [ -n "$OPERATOR_IMAGE" ]; then
 fi
 
 step "Installing the Squad and Agent CRDs"
-# These belong to skquad itself, not to this operator. Helm installs them
-# from the chart; without Helm nothing does, and the skquad operator comes
-# up with nothing to watch.
 for crd in skquad.io_squads.yaml skquad.io_agents.yaml; do
   kubectl apply --server-side -f "${UPSTREAM_RAW}/main/charts/skquad/crds/${crd}" \
     || die "could not install ${crd}"
@@ -190,10 +176,6 @@ case "$EMBEDDER" in
   *) die "SKQUAD_EMBEDDER must be 'on', 'off' or 'auto', got '$EMBEDDER'" ;;
 esac
 
-# Upstream publishes the embedder for linux/amd64 only. On an arm64 node it
-# never pulls, and since the platform is not Ready until every enabled
-# component is, that one image would hold the whole install short of done.
-# Memory search is the only thing lost.
 if [ "$EMBEDDER" = "auto" ]; then
   arches="$(kubectl get nodes -o jsonpath='{.items[*].status.nodeInfo.architecture}' 2>/dev/null || true)"
   case " ${arches} " in
@@ -225,8 +207,6 @@ spec:
 YAML
   [ -n "$REGISTRY" ] && printf '  registry: %s\n' "$REGISTRY"
   if [ "$AUTH_MODE" = "dev" ]; then
-    # Spelled out rather than defaulted: the CRD refuses dev mode without
-    # it, so no CR can end up without authentication by omission.
     cat <<'YAML'
   devAuth:
     acknowledgeInsecure: true
@@ -272,8 +252,6 @@ while [ "$(date +%s)" -lt "$deadline" ]; do
 
   [ "$phase" = "Ready" ] && break
 
-  # Degraded is the operator saying waiting will not help. Its message
-  # names what a human has to decide, so show it rather than time out.
   degraded="$(kubectl -n "$NAMESPACE" get skquadplatform "$PLATFORM_NAME" \
     -o jsonpath='{.status.conditions[?(@.type=="Degraded")].status}' 2>/dev/null || true)"
   if [ "$degraded" = "True" ]; then
@@ -287,8 +265,6 @@ done
 if [ "${phase:-}" != "Ready" ]; then
   warn ""
   warn "  Timed out after ${TIMEOUT}s in phase '${phase:-unknown}'."
-  # The operator records why a phase failed on the resource, so say that
-  # rather than making the caller go and find it.
   reason="$(kubectl -n "$NAMESPACE" get skquadplatform "$PLATFORM_NAME" \
     -o jsonpath='{.status.conditions[?(@.type=="Ready")].reason}' 2>/dev/null || true)"
   if [ "$reason" = "PhaseFailed" ]; then

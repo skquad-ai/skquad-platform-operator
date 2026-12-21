@@ -37,10 +37,6 @@ const (
 	embedderPort   = 8080
 )
 
-// reconcileInterface brings up the parts people and the control plane talk
-// to: the web console, and the embedder behind memory search. Both are
-// optional, and a component that is switched off is removed rather than
-// left running from a previous profile.
 func (r *SkquadPlatformReconciler) reconcileInterface(
 	ctx context.Context, p *platformv1alpha1.SkquadPlatform, status *statusBuilder,
 ) (bool, error) {
@@ -71,11 +67,6 @@ func (r *SkquadPlatformReconciler) reconcileInterface(
 	return allReady, nil
 }
 
-// reconcileEmbedder runs llama.cpp serving the embedding model. The model
-// is baked into the image, so there is no download at start, but loading
-// it still takes far longer than an ordinary probe allows -- hence the
-// patient readiness probe rather than a long initial delay, which would
-// hold back a pod that was already serving.
 func (r *SkquadPlatformReconciler) reconcileEmbedder(
 	ctx context.Context, p *platformv1alpha1.SkquadPlatform,
 ) (bool, error) {
@@ -106,9 +97,6 @@ func (r *SkquadPlatformReconciler) reconcileEmbedder(
 		dep.Labels = labelsFor(p, ComponentEmbedder)
 		dep.Spec.Replicas = replicasOrOne(spec.Replicas)
 		dep.Spec.Selector = &metav1.LabelSelector{MatchLabels: selectorFor(p, ComponentEmbedder)}
-		// Recreate, not RollingUpdate: two copies of a model this size
-		// would need twice the memory, and on a GPU node they would
-		// contend for the same device.
 		dep.Spec.Strategy = appsv1.DeploymentStrategy{Type: appsv1.RecreateDeploymentStrategyType}
 		dep.Spec.Template.Labels = labelsFor(p, ComponentEmbedder)
 		dep.Spec.Template.Spec.AutomountServiceAccountToken = ptrTo(false)
@@ -134,9 +122,7 @@ func (r *SkquadPlatformReconciler) reconcileEmbedder(
 				InitialDelaySeconds: 5,
 				PeriodSeconds:       5,
 				TimeoutSeconds:      3,
-				// Loading the model can take minutes on CPU. A short
-				// threshold here would restart a pod that is working.
-				FailureThreshold: 60,
+				FailureThreshold:    60,
 			},
 			LivenessProbe: &corev1.Probe{
 				ProbeHandler:        httpProbe("/health", "http"),
@@ -188,8 +174,6 @@ func (r *SkquadPlatformReconciler) reconcileWebConsole(
 		dep.Spec.Template.Spec.AutomountServiceAccountToken = ptrTo(false)
 		dep.Spec.Template.Spec.NodeSelector = spec.NodeSelector
 		dep.Spec.Template.Spec.Tolerations = spec.Tolerations
-		// The root filesystem is read-only, and the image optimizer needs
-		// somewhere to cache. Without this it re-optimizes every request.
 		dep.Spec.Template.Spec.Volumes = []corev1.Volume{{
 			Name: "next-image-cache",
 			VolumeSource: corev1.VolumeSource{
@@ -226,13 +210,9 @@ func webConsoleEnv(p *platformv1alpha1.SkquadPlatform) []corev1.EnvVar {
 	spec := p.Spec.Components.WebConsole
 
 	env := []corev1.EnvVar{
-		// Server-side calls stay inside the cluster.
 		{Name: "SKQUAD_API_BASE_URL", Value: apiServerURL(p) + "/api/v1"},
 	}
 
-	// Browser-side calls come from the user's machine, which cannot
-	// resolve a Service name. Rendered only when someone has said what
-	// that origin is.
 	if spec.APIBaseURL != "" {
 		env = append(env, corev1.EnvVar{
 			Name:  "NEXT_PUBLIC_SKQUAD_API_BASE_URL",
@@ -253,14 +233,11 @@ func webConsoleEnv(p *platformv1alpha1.SkquadPlatform) []corev1.EnvVar {
 		)
 	}
 
-	// The console only logs people in when the platform does. In dev mode
-	// there is nothing to log in to.
 	if p.Spec.AuthMode == platformv1alpha1.AuthModeOIDC && p.Spec.OIDC != nil {
 		env = append(env,
 			corev1.EnvVar{Name: "SKQUAD_OIDC_ISSUER", Value: p.Spec.OIDC.Issuer},
 			corev1.EnvVar{Name: "SKQUAD_OIDC_CLIENT_ID", Value: p.Spec.OIDC.Audience},
 		)
-		// The console's own secret wins over the platform-wide one.
 		if ref := cmp.Or(spec.OIDCSecret, p.Spec.OIDC.ClientSecret); ref != nil {
 			env = append(env, optionalSecretEnv("SKQUAD_OIDC_CLIENT_SECRET", ref.Name, cmp.Or(ref.Key, "client-secret")))
 		}
@@ -275,9 +252,6 @@ func webConsoleEnv(p *platformv1alpha1.SkquadPlatform) []corev1.EnvVar {
 	return env
 }
 
-// removeEmbedder and removeWebConsole take a component away when it is
-// switched off. Reconciliation is level-triggered, so "not mentioned" has
-// to mean "gone", not "left as it was".
 func (r *SkquadPlatformReconciler) removeEmbedder(
 	ctx context.Context, p *platformv1alpha1.SkquadPlatform,
 ) error {
@@ -292,7 +266,6 @@ func (r *SkquadPlatformReconciler) removeWebConsole(
 		&appsv1.Deployment{}, &corev1.Service{})
 }
 
-// deleteOwned removes objects of the given kinds that share one name.
 func (r *SkquadPlatformReconciler) deleteOwned(
 	ctx context.Context, p *platformv1alpha1.SkquadPlatform, name string, kinds ...client.Object,
 ) error {

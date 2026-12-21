@@ -40,10 +40,6 @@ const (
 	apiServerMetricsPort  = 9091
 )
 
-// reconcileApiServer brings up the control plane and reports whether it is
-// ready. It must not be called before the database is ready: the api-server
-// runs its migrations while constructing its store and exits if the
-// database is unreachable.
 func (r *SkquadPlatformReconciler) reconcileApiServer(
 	ctx context.Context, p *platformv1alpha1.SkquadPlatform,
 ) (bool, error) {
@@ -74,9 +70,6 @@ func (r *SkquadPlatformReconciler) ensureApiServerServiceAccount(
 	return r.ensureServiceAccount(ctx, p, apiServerName(p), ComponentApiServer)
 }
 
-// ensureApiServerRBAC grants the control plane what it needs inside its own
-// namespace, and nothing cluster-wide. Agent namespaces are granted
-// separately, per squad, which is not this phase's business.
 func (r *SkquadPlatformReconciler) ensureApiServerRBAC(
 	ctx context.Context, p *platformv1alpha1.SkquadPlatform,
 ) error {
@@ -90,23 +83,16 @@ func (r *SkquadPlatformReconciler) ensureApiServerRBAC(
 		role.Labels = labelsFor(p, ComponentApiServer)
 		role.Rules = []rbacv1.PolicyRule{
 			{
-				// Provider API keys pasted into the Settings UI are stored
-				// as Secrets in this namespace.
 				APIGroups: []string{""},
 				Resources: []string{"secrets"},
 				Verbs:     []string{"get", "create", "update", "patch", "delete"},
 			},
 			{
-				// The Restart Agent button deletes agent pods by label; the
-				// owning Deployment brings them back.
 				APIGroups: []string{""},
 				Resources: []string{"pods"},
 				Verbs:     []string{"list", "delete"},
 			},
 			{
-				// The workspace explorer runs file commands inside a
-				// running agent pod. The exec client GETs the subresource
-				// to upgrade to a websocket, hence get as well as create.
 				APIGroups: []string{""},
 				Resources: []string{"pods/exec"},
 				Verbs:     []string{"get", "create"},
@@ -117,19 +103,12 @@ func (r *SkquadPlatformReconciler) ensureApiServerRBAC(
 				Verbs:     []string{"create"},
 			},
 			{
-				// Settings writes the embedder runtime and agent resource
-				// overrides here. create cannot be name-scoped, so it is
-				// granted above; everything else is pinned to these two.
 				APIGroups:     []string{""},
 				Resources:     []string{"configmaps"},
 				ResourceNames: []string{"skquad-embedder-config", "skquad-agent-resources"},
 				Verbs:         []string{"get", "update", "patch"},
 			},
 			{
-				// LiteLLM's router only picks up database-persisted models
-				// when it restarts, so changing a model deployment has the
-				// control plane roll the gateway. Pinned to that one
-				// Deployment: this is a patch verb on apps.
 				APIGroups:     []string{"apps"},
 				Resources:     []string{"deployments"},
 				ResourceNames: []string{llmGatewayName(p)},
@@ -170,17 +149,6 @@ func (r *SkquadPlatformReconciler) ensureApiServerRBAC(
 	return err
 }
 
-// ensureApiServerTokenReviewRBAC grants the one cluster-scoped permission
-// the control plane holds: creating TokenReviews, so it can validate the
-// projected ServiceAccount tokens internal callers present on its internal
-// listener. That is the whole scope -- no get or list on anything.
-//
-// These two objects are cluster-scoped, so a namespaced owner cannot be set
-// on them: Kubernetes garbage collection would delete them immediately,
-// treating the reference as invalid. They are removed by the finalizer
-// instead. Leaving them behind would be worse than untidy -- a
-// ClusterRoleBinding naming a deleted ServiceAccount silently grants again
-// the moment a ServiceAccount of that name reappears in that namespace.
 func (r *SkquadPlatformReconciler) ensureApiServerTokenReviewRBAC(
 	ctx context.Context, p *platformv1alpha1.SkquadPlatform,
 ) error {
@@ -247,11 +215,6 @@ func tokenSignInCommand(p *platformv1alpha1.SkquadPlatform) string {
 		p.Namespace, tokenAdminName(p), tokenAudience(p))
 }
 
-// ensureBreakGlassConfig writes the emergency-login toggles. The on/off
-// switch lives in a ConfigMap rather than the Secret so it can be flipped
-// without re-sealing a credential. The ConfigMap is written even when
-// break-glass is off, so that turning it off is an explicit "false" the
-// api-server reads rather than an absent variable it has to guess about.
 func (r *SkquadPlatformReconciler) ensureBreakGlassConfig(
 	ctx context.Context, p *platformv1alpha1.SkquadPlatform,
 ) error {
@@ -302,9 +265,6 @@ func (r *SkquadPlatformReconciler) ensureApiServerServices(
 		return err
 	}
 
-	// The internal listener gets a Service of its own so that a
-	// NetworkPolicy can open /internal/v1 to its few callers without also
-	// opening the public API to them.
 	internal := &corev1.Service{
 		ObjectMeta: metav1.ObjectMeta{Name: apiServerInternalName(p), Namespace: p.Namespace},
 	}
@@ -398,16 +358,10 @@ func (r *SkquadPlatformReconciler) apiServerEnv(p *platformv1alpha1.SkquadPlatfo
 		{Name: "SKQUAD_LITELLM_ADMIN_URL", Value: llmGatewayURL(p)},
 		{Name: "SKQUAD_LLM_GATEWAY_DEPLOYMENT", Value: llmGatewayName(p)},
 		{Name: "SKQUAD_TOOL_GATEWAY_URL", Value: toolGatewayURL(p)},
-		// Which exact ServiceAccount may act as the gateway on the internal
-		// listener. TokenReview says who a caller is; this says what that
-		// caller is allowed to be.
 		{Name: "SKQUAD_INTERNAL_WORKLOAD_ROLES", Value: gatewayServiceAccountUsername(p) + "=gateway"},
 		secretEnv("SKQUAD_LITELLM_MASTER_KEY", masterKeyName, masterKeyKey),
 		secretEnv("SKQUAD_GATEWAY_CALLBACK_TOKEN", masterKeyName, masterKeyKey),
 		secretEnv("SKQUAD_DATABASE_URL", dbName, dbKey),
-		// Switched off unless the embedder is actually running. Pointing
-		// the control plane at a Service that does not exist would have
-		// every memory write fail slowly instead of being plainly off.
 		{Name: "SKQUAD_MEMORY_EMBEDDINGS_ENABLED", Value: strconv.FormatBool(embedderEnabled(p))},
 	}
 
@@ -418,9 +372,6 @@ func (r *SkquadPlatformReconciler) apiServerEnv(p *platformv1alpha1.SkquadPlatfo
 		})
 	}
 
-	// Each mode renders only its own settings. Leaving the other mode's
-	// behind would have an api-server image that reads them regardless of
-	// mode act on a configuration nobody is looking at any more.
 	switch p.Spec.AuthMode {
 	case platformv1alpha1.AuthModeOIDC:
 		if p.Spec.OIDC != nil {
@@ -445,17 +396,11 @@ func (r *SkquadPlatformReconciler) apiServerEnv(p *platformv1alpha1.SkquadPlatfo
 			corev1.EnvVar{Name: "SKQUAD_TOKEN_AUTH_ADMINS", Value: strings.Join(admins, ",")},
 		)
 	case platformv1alpha1.AuthModeDev:
-		// Absent means loopback only, which inside a cluster means
-		// `kubectl port-forward`. Rendering it false would read the same
-		// to the api-server but suggest the choice was considered.
 		if p.Spec.DevAuth != nil && p.Spec.DevAuth.AllowRemote {
 			env = append(env, corev1.EnvVar{Name: "SKQUAD_DEV_AUTH_ALLOW_REMOTE", Value: "true"})
 		}
 	}
 
-	// Both are optional so a platform with break-glass off never blocks on
-	// a Secret it does not need. With it on, the api-server fails loudly at
-	// startup rather than serving a broken emergency path.
 	if bg := p.Spec.BreakGlass; bg != nil && bg.CredentialsSecret != nil {
 		env = append(env,
 			optionalSecretEnv("SKQUAD_BREAKGLASS_PASSWORD_HASH", bg.CredentialsSecret.Name, "password-hash"),

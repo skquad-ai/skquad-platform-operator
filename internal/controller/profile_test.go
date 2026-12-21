@@ -67,8 +67,6 @@ var _ = Describe("Profiles", func() {
 	It("lets a component override the profile in both directions", func() {
 		off := withProfile(platformv1alpha1.ProfileStandard)
 		off.Spec.Components.Embedder.Enabled = ptrTo(false)
-		// There is no arm64 embedder image upstream, so a local install
-		// has to be able to turn it off without dropping to minimal.
 		Expect(embedderEnabled(off)).To(BeFalse())
 		Expect(webConsoleEnabled(off)).To(BeTrue())
 

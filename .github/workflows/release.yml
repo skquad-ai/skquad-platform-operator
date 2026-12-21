@@ -136,9 +136,9 @@ jobs:
             ```
 
             That installs this operator, the Squad and Agent CRDs, and a
-            dev-mode platform. **Dev mode has no authentication** — every
-            caller is a platform admin. It is for trying skquad on a local
-            cluster. For anything else pass `--auth-mode oidc`.
+            platform in token mode: you sign in to the console with a
+            Kubernetes token the script shows how to mint. For a deployment
+            with an identity provider pass `--auth-mode oidc`.
 
             To pin this version rather than the latest release:
 

@@ -64,12 +64,10 @@ spec:
                 default: token
                 description: |-
                   AuthMode for the control plane. "oidc" validates bearer tokens from
-                  the configured issuer and is the mode for a deployment with an
-                  identity provider. "token" (the default) signs people in with a
-                  Kubernetes ServiceAccount token minted by `kubectl create token`: no
-                  identity provider needed, and needs upstream 0.2.715 or later. "dev"
-                  turns authentication off entirely and is reachable only by also
-                  writing devAuth.acknowledgeInsecure.
+                  the configured issuer. "token" (the default) signs people in with a
+                  Kubernetes ServiceAccount token; it needs upstream 0.2.715 or later.
+                  "dev" turns authentication off and requires
+                  devAuth.acknowledgeInsecure.
                 enum:
                 - oidc
                 - token
@@ -1639,9 +1637,7 @@ spec:
                 default: standard
                 description: |-
                   Profile selects the component set. minimal is the control plane and
-                  its gateways; standard adds the console and embedder. The browser,
-                  terminal and egress components are in no profile: each is turned on
-                  by its own components switch when it is wanted.
+                  its gateways; standard adds the console and embedder.
                 enum:
                 - minimal
                 - standard
@@ -1651,22 +1647,18 @@ spec:
                 description: Registry holding the component images.
                 type: string
               tokenAuth:
-                description: |-
-                  TokenAuth is only read when AuthMode is token. Token mode works with
-                  this left out entirely.
+                description: TokenAuth is only read when AuthMode is token.
                 properties:
                   additionalAdmins:
                     description: |-
                       AdditionalAdmins are further ServiceAccounts admitted as platform
-                      admin, each written in full as system:serviceaccount:<namespace>:<name>.
+                      admin, each as system:serviceaccount:<namespace>:<name>.
                     items:
                       type: string
                     type: array
                   audience:
                     default: skquad-console
-                    description: |-
-                      Audience a sign-in token must carry
-                      (`kubectl create token --audience=...`).
+                    description: Audience a sign-in token must carry.
                     type: string
                 type: object
               version:

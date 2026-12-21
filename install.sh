@@ -109,9 +109,8 @@ case "$PROFILE" in
   *) die "SKQUAD_PROFILE must be 'minimal' or 'standard', got '$PROFILE'" ;;
 esac
 
-# Token mode landed upstream in 0.2.715; an older api-server image refuses
-# to start on it. Only a plain x.y.z pin can be checked here; anything else
-# (latest, a digest, a local tag) is the operator's problem to report.
+# Token mode needs skquad 0.2.715 or later. Only a plain x.y.z pin can be
+# checked here.
 if [ "$AUTH_MODE" = "token" ]; then
   case "$VERSION" in
     [0-9]*.[0-9]*.[0-9]*)
@@ -227,8 +226,6 @@ spec:
   authMode: ${AUTH_MODE}
 YAML
   [ -n "$REGISTRY" ] && printf '  registry: %s\n' "$REGISTRY"
-  # Token mode needs nothing more: the operator creates the admin
-  # ServiceAccount and the defaults do the rest.
   if [ "$AUTH_MODE" = "dev" ]; then
     # Spelled out rather than defaulted: the CRD refuses dev mode without
     # it, so no CR can end up without authentication by omission.

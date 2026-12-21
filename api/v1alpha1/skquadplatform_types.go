@@ -198,20 +198,16 @@ const (
 	AuthModeDev   = "dev"
 )
 
-// TokenAuthSpec tunes token mode (upstream ADR-0032). Every field has a
-// serviceable default, which is what lets a platform with no identity
-// provider be valid with no auth configuration at all: the operator creates
-// the ServiceAccount "<name>-admin" with no RBAC, and whoever may run
-// `kubectl create token` against it signs in as platform admin.
+// TokenAuthSpec tunes token mode (upstream ADR-0032). Optional: the
+// defaults work with no configuration.
 type TokenAuthSpec struct {
-	// Audience a sign-in token must carry
-	// (`kubectl create token --audience=...`).
+	// Audience a sign-in token must carry.
 	// +kubebuilder:default=skquad-console
 	// +optional
 	Audience string `json:"audience,omitempty"`
 
 	// AdditionalAdmins are further ServiceAccounts admitted as platform
-	// admin, each written in full as system:serviceaccount:<namespace>:<name>.
+	// admin, each as system:serviceaccount:<namespace>:<name>.
 	// +optional
 	AdditionalAdmins []string `json:"additionalAdmins,omitempty"`
 }
@@ -254,12 +250,10 @@ type SkquadPlatformSpec struct {
 	Registry string `json:"registry,omitempty"`
 
 	// AuthMode for the control plane. "oidc" validates bearer tokens from
-	// the configured issuer and is the mode for a deployment with an
-	// identity provider. "token" (the default) signs people in with a
-	// Kubernetes ServiceAccount token minted by `kubectl create token`: no
-	// identity provider needed, and needs upstream 0.2.715 or later. "dev"
-	// turns authentication off entirely and is reachable only by also
-	// writing devAuth.acknowledgeInsecure.
+	// the configured issuer. "token" (the default) signs people in with a
+	// Kubernetes ServiceAccount token; it needs upstream 0.2.715 or later.
+	// "dev" turns authentication off and requires
+	// devAuth.acknowledgeInsecure.
 	// +kubebuilder:validation:Enum=oidc;token;dev
 	// +kubebuilder:default=token
 	AuthMode string `json:"authMode"`
@@ -268,8 +262,7 @@ type SkquadPlatformSpec struct {
 	// +optional
 	OIDC *OIDCSpec `json:"oidc,omitempty"`
 
-	// TokenAuth is only read when AuthMode is token. Token mode works with
-	// this left out entirely.
+	// TokenAuth is only read when AuthMode is token.
 	// +optional
 	TokenAuth *TokenAuthSpec `json:"tokenAuth,omitempty"`
 
@@ -286,9 +279,7 @@ type SkquadPlatformSpec struct {
 	Database DatabaseSpec `json:"database"`
 
 	// Profile selects the component set. minimal is the control plane and
-	// its gateways; standard adds the console and embedder. The browser,
-	// terminal and egress components are in no profile: each is turned on
-	// by its own components switch when it is wanted.
+	// its gateways; standard adds the console and embedder.
 	// +kubebuilder:default=standard
 	// +optional
 	Profile Profile `json:"profile,omitempty"`

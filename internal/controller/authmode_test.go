@@ -109,14 +109,12 @@ var _ = Describe("Auth mode", func() {
 		})
 
 		It("accepts token mode with no auth configuration at all", func() {
-			// The whole point of the mode: a cluster with no identity
-			// provider gets a platform that still requires a sign-in.
 			Expect(k8sClient.Create(ctx, tokenPlatform("auth-token-bare"))).To(Succeed())
 		})
 
 		It("defaults a platform that names no auth mode to token", func() {
-			// The Go struct cannot leave authMode out (it is not omitempty),
-			// so write the YAML a person would: no authMode key at all.
+			// The Go struct cannot leave authMode out (not omitempty), so
+			// write the YAML a person would: no authMode key at all.
 			u := &unstructured.Unstructured{Object: map[string]any{
 				"apiVersion": "platform.skquad.ai/v1alpha1",
 				"kind":       "SkquadPlatform",
@@ -131,7 +129,6 @@ var _ = Describe("Auth mode", func() {
 			var stored platformv1alpha1.SkquadPlatform
 			Expect(k8sClient.Get(ctx,
 				client.ObjectKey{Name: "auth-token-default", Namespace: "default"}, &stored)).To(Succeed())
-			// The default must be the mode with a sign-in, never dev.
 			Expect(stored.Spec.AuthMode).To(Equal("token"))
 		})
 
@@ -206,7 +203,6 @@ var _ = Describe("Auth mode", func() {
 			Expect(ok).To(BeTrue())
 			Expect(admins).To(Equal("system:serviceaccount:default:auth-env-token-admin"))
 
-			// Settings of the other modes must not leak into this one.
 			_, ok = envValue(env, "SKQUAD_OIDC_ISSUER")
 			Expect(ok).To(BeFalse())
 			_, ok = envValue(env, "SKQUAD_DEV_AUTH_ALLOW_REMOTE")

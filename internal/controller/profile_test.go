@@ -51,9 +51,6 @@ var _ = Describe("Profiles", func() {
 			platformv1alpha1.ProfileStandard,
 		} {
 			p := withProfile(profile)
-			// Each needs namespaces and policies of its own (and k8s-mcp an
-			// explicit scope and allowlist), and fails closed without them.
-			// Nobody should get any of them by picking a profile.
 			Expect(browserServiceEnabled(p)).To(BeFalse(), string(profile))
 			Expect(terminalServiceEnabled(p)).To(BeFalse(), string(profile))
 			Expect(agentEgressEnabled(p)).To(BeFalse(), string(profile))

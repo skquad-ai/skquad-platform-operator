@@ -30,18 +30,20 @@ var _ = Describe("Profiles", func() {
 		return p
 	}
 
-	It("runs only the control plane and its gateways at minimal", func() {
+	It("keeps the console but no tool plane at minimal, so any CNI will do", func() {
 		p := withProfile(platformv1alpha1.ProfileMinimal)
-		Expect(webConsoleEnabled(p)).To(BeFalse())
+		Expect(webConsoleEnabled(p)).To(BeTrue())
+		Expect(toolPlaneEnabled(p)).To(BeFalse())
 		Expect(embedderEnabled(p)).To(BeFalse())
 		Expect(browserServiceEnabled(p)).To(BeFalse())
 		Expect(terminalServiceEnabled(p)).To(BeFalse())
 		Expect(agentEgressEnabled(p)).To(BeFalse())
 	})
 
-	It("adds the console and embedder at standard", func() {
+	It("adds the tool plane and embedder at standard", func() {
 		p := withProfile(platformv1alpha1.ProfileStandard)
 		Expect(webConsoleEnabled(p)).To(BeTrue())
+		Expect(toolPlaneEnabled(p)).To(BeTrue())
 		Expect(embedderEnabled(p)).To(BeTrue())
 	})
 
@@ -71,9 +73,13 @@ var _ = Describe("Profiles", func() {
 		Expect(webConsoleEnabled(off)).To(BeTrue())
 
 		on := withProfile(platformv1alpha1.ProfileMinimal)
-		on.Spec.Components.WebConsole.Enabled = ptrTo(true)
-		Expect(webConsoleEnabled(on)).To(BeTrue())
+		on.Spec.Components.ToolGateway.Enabled = ptrTo(true)
+		Expect(toolPlaneEnabled(on)).To(BeTrue())
 		Expect(embedderEnabled(on)).To(BeFalse())
+
+		noUI := withProfile(platformv1alpha1.ProfileMinimal)
+		noUI.Spec.Components.WebConsole.Enabled = ptrTo(false)
+		Expect(webConsoleEnabled(noUI)).To(BeFalse())
 	})
 
 	It("treats an unset profile as standard", func() {

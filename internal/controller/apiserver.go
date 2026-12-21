@@ -357,8 +357,6 @@ func (r *SkquadPlatformReconciler) apiServerEnv(p *platformv1alpha1.SkquadPlatfo
 		{Name: "SKQUAD_LLM_GATEWAY_URL", Value: llmGatewayURL(p)},
 		{Name: "SKQUAD_LITELLM_ADMIN_URL", Value: llmGatewayURL(p)},
 		{Name: "SKQUAD_LLM_GATEWAY_DEPLOYMENT", Value: llmGatewayName(p)},
-		{Name: "SKQUAD_TOOL_GATEWAY_URL", Value: toolGatewayURL(p)},
-		{Name: "SKQUAD_INTERNAL_WORKLOAD_ROLES", Value: gatewayServiceAccountUsername(p) + "=gateway"},
 		secretEnv("SKQUAD_LITELLM_MASTER_KEY", masterKeyName, masterKeyKey),
 		secretEnv("SKQUAD_GATEWAY_CALLBACK_TOKEN", masterKeyName, masterKeyKey),
 		secretEnv("SKQUAD_DATABASE_URL", dbName, dbKey),
@@ -370,6 +368,13 @@ func (r *SkquadPlatformReconciler) apiServerEnv(p *platformv1alpha1.SkquadPlatfo
 			Name:  "SKQUAD_MEMORY_EMBEDDER_URL",
 			Value: fmt.Sprintf("http://%s.%s.svc.cluster.local:%d/v1", embedderName(p), p.Namespace, embedderPort),
 		})
+	}
+
+	if toolPlaneEnabled(p) {
+		env = append(env,
+			corev1.EnvVar{Name: "SKQUAD_TOOL_GATEWAY_URL", Value: toolGatewayURL(p)},
+			corev1.EnvVar{Name: "SKQUAD_INTERNAL_WORKLOAD_ROLES", Value: gatewayServiceAccountUsername(p) + "=gateway"},
+		)
 	}
 
 	switch p.Spec.AuthMode {

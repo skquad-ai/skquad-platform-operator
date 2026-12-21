@@ -39,7 +39,11 @@ func override(enabled *bool, fromProfile bool) bool {
 }
 
 func webConsoleEnabled(p *platformv1alpha1.SkquadPlatform) bool {
-	return override(p.Spec.Components.WebConsole.Enabled, atLeastStandard(p))
+	return override(p.Spec.Components.WebConsole.Enabled, true)
+}
+
+func toolPlaneEnabled(p *platformv1alpha1.SkquadPlatform) bool {
+	return override(p.Spec.Components.ToolGateway.Enabled, atLeastStandard(p))
 }
 
 func embedderEnabled(p *platformv1alpha1.SkquadPlatform) bool {

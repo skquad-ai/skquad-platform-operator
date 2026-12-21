@@ -24,6 +24,7 @@ import (
 	appsv1 "k8s.io/api/apps/v1"
 	corev1 "k8s.io/api/core/v1"
 	networkingv1 "k8s.io/api/networking/v1"
+	policyv1 "k8s.io/api/policy/v1"
 	apierrors "k8s.io/apimachinery/pkg/api/errors"
 	metav1 "k8s.io/apimachinery/pkg/apis/meta/v1"
 	"k8s.io/apimachinery/pkg/types"
@@ -66,6 +67,26 @@ func (r *SkquadPlatformReconciler) reconcileToolPlane(
 
 	gatewayReady, err = r.ensureToolGatewayDeployment(ctx, p)
 	return gatewayReady, canaryReady, err
+}
+
+func (r *SkquadPlatformReconciler) removeToolPlane(
+	ctx context.Context, p *platformv1alpha1.SkquadPlatform,
+) error {
+	gw, canary := toolGatewayName(p), fenceCanaryName(p)
+	if err := r.deleteOwned(ctx, p, gw,
+		&appsv1.Deployment{}, &corev1.Service{}, &corev1.ServiceAccount{}); err != nil {
+		return err
+	}
+	if err := r.deleteOwned(ctx, p, canary,
+		&appsv1.Deployment{}, &corev1.Service{}, &policyv1.PodDisruptionBudget{}); err != nil {
+		return err
+	}
+	for _, name := range []string{gw + "-ingress", gw + "-egress", canary + "-ingress"} {
+		if err := r.deleteOwned(ctx, p, name, &networkingv1.NetworkPolicy{}); err != nil {
+			return err
+		}
+	}
+	return nil
 }
 
 func (r *SkquadPlatformReconciler) ensureToolGatewayServiceAccount(

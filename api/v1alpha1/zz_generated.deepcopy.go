@@ -609,6 +609,11 @@ func (in *TokenAuthSpec) DeepCopy() *TokenAuthSpec {
 func (in *ToolGatewaySpec) DeepCopyInto(out *ToolGatewaySpec) {
 	*out = *in
 	in.ComponentSpec.DeepCopyInto(&out.ComponentSpec)
+	if in.Enabled != nil {
+		in, out := &in.Enabled, &out.Enabled
+		*out = new(bool)
+		**out = **in
+	}
 	if in.InternalTokenSecret != nil {
 		in, out := &in.InternalTokenSecret, &out.InternalTokenSecret
 		*out = new(SecretKeyRef)

@@ -60,16 +60,18 @@ it installs, and reconciles squads and agents.
 ## Profiles
 
 There are two profiles. `minimal` is the smallest thing that is still a
-platform: agents work through the API, but there is no console to watch them
-from and no memory search. `standard` adds both.
+platform — the console and agents work, and it needs no NetworkPolicy
+enforcement, so it installs on any CNI, kind and minikube included.
+`standard` adds the tool gateway, whose fence canary only passes on a CNI
+that enforces NetworkPolicy, and memory search.
 
 | Component | What it does | `minimal` | `standard` (default) |
 | --- | --- | :---: | :---: |
 | PostgreSQL | State and memory store (bundled or external) | ✓ | ✓ |
 | API server | The control plane | ✓ | ✓ |
 | LiteLLM gateway | One door to every LLM provider | ✓ | ✓ |
-| Tool gateway | MCP tools for agents | ✓ | ✓ |
-| Web console | The UI | | ✓ |
+| Web console | The UI | ✓ | ✓ |
+| Tool gateway | MCP tools for agents | | ✓ |
 | Embedder | Vector embeddings for memory search (amd64 only) | | ✓ |
 
 No profile turns on the browser service, the terminal service, the agent

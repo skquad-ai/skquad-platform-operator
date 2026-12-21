@@ -168,19 +168,23 @@ func (r *SkquadPlatformReconciler) reconcilePhases(ctx context.Context, req ctrl
 		return r.waitAt(ctx, &platform, status, platformv1alpha1.PhaseControl)
 	}
 
-	toolReady, canaryReady, err := r.reconcileToolPlane(ctx, &platform)
-	if err != nil {
-		return ctrl.Result{}, fmt.Errorf("tool plane: %w", err)
-	}
-	status.add(ComponentFenceCanary, canaryReady)
-	status.add(ComponentToolGateway, toolReady)
-
-	if !toolReady || !canaryReady {
-		if msg := r.canaryStuck(ctx, &platform, canaryReady); msg != "" {
-			return r.degraded(ctx, &platform, status, platformv1alpha1.PhaseToolPlane,
-				"FenceCanaryNotPassing", msg)
+	if toolPlaneEnabled(&platform) {
+		toolReady, canaryReady, err := r.reconcileToolPlane(ctx, &platform)
+		if err != nil {
+			return ctrl.Result{}, fmt.Errorf("tool plane: %w", err)
 		}
-		return r.waitAt(ctx, &platform, status, platformv1alpha1.PhaseToolPlane)
+		status.add(ComponentFenceCanary, canaryReady)
+		status.add(ComponentToolGateway, toolReady)
+
+		if !toolReady || !canaryReady {
+			if msg := r.canaryStuck(ctx, &platform, canaryReady); msg != "" {
+				return r.degraded(ctx, &platform, status, platformv1alpha1.PhaseToolPlane,
+					"FenceCanaryNotPassing", msg)
+			}
+			return r.waitAt(ctx, &platform, status, platformv1alpha1.PhaseToolPlane)
+		}
+	} else if err := r.removeToolPlane(ctx, &platform); err != nil {
+		return ctrl.Result{}, fmt.Errorf("tool plane: %w", err)
 	}
 
 	interfaceReady, err := r.reconcileInterface(ctx, &platform, status)

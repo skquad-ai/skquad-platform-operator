@@ -1152,6 +1152,12 @@ spec:
                         items:
                           type: string
                         type: array
+                      enabled:
+                        description: |-
+                          Enabled overrides the profile. nil follows it. The gateway and its
+                          fence canary come and go together, and they need a CNI that enforces
+                          NetworkPolicy.
+                        type: boolean
                       fenceCanary:
                         description: FenceCanary sizes the probe target that proves
                           the egress fence.

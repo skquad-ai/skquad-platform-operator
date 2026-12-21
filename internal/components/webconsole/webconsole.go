@@ -14,61 +14,31 @@ See the License for the specific language governing permissions and
 limitations under the License.
 */
 
-package controller
+package webconsole
 
 import (
 	"cmp"
 	"context"
-	"fmt"
 
 	appsv1 "k8s.io/api/apps/v1"
 	corev1 "k8s.io/api/core/v1"
 	"k8s.io/apimachinery/pkg/api/resource"
 	metav1 "k8s.io/apimachinery/pkg/apis/meta/v1"
 	"k8s.io/apimachinery/pkg/util/intstr"
+	"k8s.io/utils/ptr"
 	"sigs.k8s.io/controller-runtime/pkg/client"
 	"sigs.k8s.io/controller-runtime/pkg/controller/controllerutil"
 
 	platformv1alpha1 "github.com/skquad-ai/skquad-platform-operator/api/v1alpha1"
+	"github.com/skquad-ai/skquad-platform-operator/internal/component"
 	"github.com/skquad-ai/skquad-platform-operator/internal/platform"
 )
 
 const (
 	webConsolePort = 3000
-	embedderPort   = 8080
 )
 
-func (r *SkquadPlatformReconciler) reconcileInterface(
-	ctx context.Context, p *platformv1alpha1.SkquadPlatform, status *statusBuilder,
-) (bool, error) {
-	allReady := true
-
-	if platform.EmbedderEnabled(p) {
-		ready, err := r.reconcileEmbedder(ctx, p)
-		if err != nil {
-			return false, err
-		}
-		status.add(platform.ComponentEmbedder, ready)
-		allReady = allReady && ready
-	} else if err := r.removeEmbedder(ctx, p); err != nil {
-		return false, err
-	}
-
-	if platform.WebConsoleEnabled(p) {
-		ready, err := r.reconcileWebConsole(ctx, p)
-		if err != nil {
-			return false, err
-		}
-		status.add(platform.ComponentWebConsole, ready)
-		allReady = allReady && ready
-	} else if err := r.removeWebConsole(ctx, p); err != nil {
-		return false, err
-	}
-
-	return allReady, nil
-}
-
-func (r *SkquadPlatformReconciler) reconcileEmbedder(
+func (r reconciler) reconcileEmbedder(
 	ctx context.Context, p *platformv1alpha1.SkquadPlatform,
 ) (bool, error) {
 	spec := p.Spec.Components.Embedder
@@ -82,7 +52,7 @@ func (r *SkquadPlatformReconciler) reconcileEmbedder(
 		svc.Spec.Selector = platform.SelectorFor(p, platform.ComponentEmbedder)
 		svc.Spec.Ports = []corev1.ServicePort{{
 			Name:       "http",
-			Port:       embedderPort,
+			Port:       platform.EmbedderPort,
 			TargetPort: intstr.FromString("http"),
 			Protocol:   corev1.ProtocolTCP,
 		}}
@@ -96,11 +66,11 @@ func (r *SkquadPlatformReconciler) reconcileEmbedder(
 	}
 	if _, err := controllerutil.CreateOrUpdate(ctx, r.Client, dep, func() error {
 		dep.Labels = platform.LabelsFor(p, platform.ComponentEmbedder)
-		dep.Spec.Replicas = replicasOrOne(spec.Replicas)
+		dep.Spec.Replicas = component.ReplicasOrOne(spec.Replicas)
 		dep.Spec.Selector = &metav1.LabelSelector{MatchLabels: platform.SelectorFor(p, platform.ComponentEmbedder)}
 		dep.Spec.Strategy = appsv1.DeploymentStrategy{Type: appsv1.RecreateDeploymentStrategyType}
 		dep.Spec.Template.Labels = platform.LabelsFor(p, platform.ComponentEmbedder)
-		dep.Spec.Template.Spec.AutomountServiceAccountToken = ptrTo(false)
+		dep.Spec.Template.Spec.AutomountServiceAccountToken = ptr.To(false)
 		dep.Spec.Template.Spec.NodeSelector = spec.NodeSelector
 		dep.Spec.Template.Spec.Tolerations = spec.Tolerations
 		dep.Spec.Template.Spec.Volumes = []corev1.Volume{{
@@ -113,20 +83,20 @@ func (r *SkquadPlatformReconciler) reconcileEmbedder(
 			ImagePullPolicy: platform.PullPolicy(platform.ComponentImage(p, platform.RepoEmbedder, spec.ComponentSpec)),
 			Ports: []corev1.ContainerPort{{
 				Name:          "http",
-				ContainerPort: embedderPort,
+				ContainerPort: platform.EmbedderPort,
 				Protocol:      corev1.ProtocolTCP,
 			}},
 			VolumeMounts: []corev1.VolumeMount{{Name: "tmp", MountPath: "/tmp"}},
 			Resources:    platform.WithMemoryDefaults(spec.Resources, "1Gi", "4Gi"),
 			ReadinessProbe: &corev1.Probe{
-				ProbeHandler:        httpProbe("/health", "http"),
+				ProbeHandler:        component.HTTPProbe("/health", "http"),
 				InitialDelaySeconds: 5,
 				PeriodSeconds:       5,
 				TimeoutSeconds:      3,
 				FailureThreshold:    60,
 			},
 			LivenessProbe: &corev1.Probe{
-				ProbeHandler:        httpProbe("/health", "http"),
+				ProbeHandler:        component.HTTPProbe("/health", "http"),
 				InitialDelaySeconds: 30,
 				PeriodSeconds:       15,
 				TimeoutSeconds:      5,
@@ -138,10 +108,10 @@ func (r *SkquadPlatformReconciler) reconcileEmbedder(
 		return false, err
 	}
 
-	return deploymentReadyByKey(ctx, r.Client, client.ObjectKeyFromObject(dep))
+	return component.DeploymentReadyByKey(ctx, r.Client, client.ObjectKeyFromObject(dep))
 }
 
-func (r *SkquadPlatformReconciler) reconcileWebConsole(
+func (r reconciler) reconcileWebConsole(
 	ctx context.Context, p *platformv1alpha1.SkquadPlatform,
 ) (bool, error) {
 	spec := p.Spec.Components.WebConsole
@@ -169,17 +139,17 @@ func (r *SkquadPlatformReconciler) reconcileWebConsole(
 	}
 	if _, err := controllerutil.CreateOrUpdate(ctx, r.Client, dep, func() error {
 		dep.Labels = platform.LabelsFor(p, platform.ComponentWebConsole)
-		dep.Spec.Replicas = replicasOrOne(spec.Replicas)
+		dep.Spec.Replicas = component.ReplicasOrOne(spec.Replicas)
 		dep.Spec.Selector = &metav1.LabelSelector{MatchLabels: platform.SelectorFor(p, platform.ComponentWebConsole)}
 		dep.Spec.Template.Labels = platform.LabelsFor(p, platform.ComponentWebConsole)
-		dep.Spec.Template.Spec.AutomountServiceAccountToken = ptrTo(false)
+		dep.Spec.Template.Spec.AutomountServiceAccountToken = ptr.To(false)
 		dep.Spec.Template.Spec.NodeSelector = spec.NodeSelector
 		dep.Spec.Template.Spec.Tolerations = spec.Tolerations
 		dep.Spec.Template.Spec.Volumes = []corev1.Volume{{
 			Name: "next-image-cache",
 			VolumeSource: corev1.VolumeSource{
 				EmptyDir: &corev1.EmptyDirVolumeSource{
-					SizeLimit: ptrTo(resource.MustParse("256Mi")),
+					SizeLimit: ptr.To(resource.MustParse("256Mi")),
 				},
 			},
 		}}
@@ -204,14 +174,14 @@ func (r *SkquadPlatformReconciler) reconcileWebConsole(
 		return false, err
 	}
 
-	return deploymentReadyByKey(ctx, r.Client, client.ObjectKeyFromObject(dep))
+	return component.DeploymentReadyByKey(ctx, r.Client, client.ObjectKeyFromObject(dep))
 }
 
 func webConsoleEnv(p *platformv1alpha1.SkquadPlatform) []corev1.EnvVar {
 	spec := p.Spec.Components.WebConsole
 
 	env := []corev1.EnvVar{
-		{Name: "SKQUAD_API_BASE_URL", Value: apiServerURL(p) + "/api/v1"},
+		{Name: "SKQUAD_API_BASE_URL", Value: platform.ApiServerURL(p) + "/api/v1"},
 	}
 
 	if spec.APIBaseURL != "" {
@@ -230,7 +200,7 @@ func webConsoleEnv(p *platformv1alpha1.SkquadPlatform) []corev1.EnvVar {
 	if p.Spec.AuthMode == platformv1alpha1.AuthModeToken {
 		env = append(env,
 			corev1.EnvVar{Name: "SKQUAD_API_FORWARD", Value: "true"},
-			corev1.EnvVar{Name: "SKQUAD_TOKEN_HINT", Value: tokenSignInCommand(p)},
+			corev1.EnvVar{Name: "SKQUAD_TOKEN_HINT", Value: platform.TokenSignInCommand(p)},
 		)
 	}
 
@@ -240,7 +210,7 @@ func webConsoleEnv(p *platformv1alpha1.SkquadPlatform) []corev1.EnvVar {
 			corev1.EnvVar{Name: "SKQUAD_OIDC_CLIENT_ID", Value: p.Spec.OIDC.Audience},
 		)
 		if ref := cmp.Or(spec.OIDCSecret, p.Spec.OIDC.ClientSecret); ref != nil {
-			env = append(env, optionalSecretEnv("SKQUAD_OIDC_CLIENT_SECRET", ref.Name, cmp.Or(ref.Key, "client-secret")))
+			env = append(env, component.OptionalSecretEnv("SKQUAD_OIDC_CLIENT_SECRET", ref.Name, cmp.Or(ref.Key, "client-secret")))
 		}
 		if spec.PublicBaseURL != "" {
 			env = append(env, corev1.EnvVar{
@@ -253,29 +223,16 @@ func webConsoleEnv(p *platformv1alpha1.SkquadPlatform) []corev1.EnvVar {
 	return env
 }
 
-func (r *SkquadPlatformReconciler) removeEmbedder(
+func (r reconciler) removeEmbedder(
 	ctx context.Context, p *platformv1alpha1.SkquadPlatform,
 ) error {
-	return r.deleteOwned(ctx, p, platform.EmbedderName(p),
+	return component.DeleteOwned(ctx, r.Runtime, p, platform.EmbedderName(p),
 		&appsv1.Deployment{}, &corev1.Service{})
 }
 
-func (r *SkquadPlatformReconciler) removeWebConsole(
+func (r reconciler) removeWebConsole(
 	ctx context.Context, p *platformv1alpha1.SkquadPlatform,
 ) error {
-	return r.deleteOwned(ctx, p, platform.WebConsoleName(p),
+	return component.DeleteOwned(ctx, r.Runtime, p, platform.WebConsoleName(p),
 		&appsv1.Deployment{}, &corev1.Service{})
-}
-
-func (r *SkquadPlatformReconciler) deleteOwned(
-	ctx context.Context, p *platformv1alpha1.SkquadPlatform, name string, kinds ...client.Object,
-) error {
-	for _, obj := range kinds {
-		obj.SetName(name)
-		obj.SetNamespace(p.Namespace)
-		if err := client.IgnoreNotFound(r.Delete(ctx, obj)); err != nil {
-			return fmt.Errorf("removing %s: %w", name, err)
-		}
-	}
-	return nil
 }

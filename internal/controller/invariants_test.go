@@ -28,9 +28,11 @@ import (
 	"k8s.io/apimachinery/pkg/api/resource"
 	metav1 "k8s.io/apimachinery/pkg/apis/meta/v1"
 	"k8s.io/apimachinery/pkg/types"
+	"k8s.io/utils/ptr"
 	"sigs.k8s.io/controller-runtime/pkg/client"
 
 	platformv1alpha1 "github.com/skquad-ai/skquad-platform-operator/api/v1alpha1"
+	"github.com/skquad-ai/skquad-platform-operator/internal/components/llmgateway"
 	"github.com/skquad-ai/skquad-platform-operator/internal/platform"
 )
 
@@ -111,7 +113,7 @@ var _ = Describe("Reconciler invariants", func() {
 			depKey := types.NamespacedName{Name: name + "-api-server", Namespace: ns}
 			Expect(k8sClient.Get(ctx, depKey, &dep)).To(Succeed())
 
-			dep.Spec.Replicas = ptrTo(int32(7))
+			dep.Spec.Replicas = ptr.To(int32(7))
 			dep.Spec.Template.Spec.Containers[0].Image = "evil/image:latest"
 			Expect(k8sClient.Update(ctx, &dep)).To(Succeed())
 
@@ -155,7 +157,7 @@ var _ = Describe("Reconciler invariants", func() {
 			Expect(ref).NotTo(BeNil())
 			// Both components migrate on startup. Sharing a key here would
 			// point them at the same schema and the same tables.
-			Expect(ref.Key).To(Equal(litellmURLKey))
+			Expect(ref.Key).To(Equal(platform.LitellmURLKey))
 			Expect(ref.Key).NotTo(Equal("url"))
 		})
 
@@ -251,8 +253,8 @@ var _ = Describe("Reconciler invariants", func() {
 			// It belongs to whoever created it. Adding a derived key would
 			// mean this operator mutates a Secret it does not manage.
 			Expect(secret.Data).To(HaveLen(1))
-			Expect(secret.Data).NotTo(HaveKey(litellmURLKey))
-			Expect(secret.Annotations).NotTo(HaveKey(gatewayKeyIssuedAnnotation))
+			Expect(secret.Data).NotTo(HaveKey(platform.LitellmURLKey))
+			Expect(secret.Annotations).NotTo(HaveKey(llmgateway.KeyIssuedAnnotation))
 
 			var dep appsv1.Deployment
 			Expect(k8sClient.Get(ctx, types.NamespacedName{
@@ -307,7 +309,7 @@ var _ = Describe("Reconciler invariants", func() {
 
 		It("carries replicas, placement and resources through to the pod", func() {
 			p := validPlatform(name)
-			p.Spec.Components.ApiServer.Replicas = ptrTo(int32(3))
+			p.Spec.Components.ApiServer.Replicas = ptr.To(int32(3))
 			p.Spec.Components.ApiServer.NodeSelector = map[string]string{"disktype": "ssd"}
 			p.Spec.Components.ApiServer.Resources = corev1.ResourceRequirements{
 				Requests: corev1.ResourceList{corev1.ResourceMemory: resource.MustParse("256Mi")},

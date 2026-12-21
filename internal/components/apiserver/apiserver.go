@@ -14,7 +14,7 @@ See the License for the specific language governing permissions and
 limitations under the License.
 */
 
-package controller
+package apiserver
 
 import (
 	"cmp"
@@ -28,20 +28,21 @@ import (
 	rbacv1 "k8s.io/api/rbac/v1"
 	metav1 "k8s.io/apimachinery/pkg/apis/meta/v1"
 	"k8s.io/apimachinery/pkg/util/intstr"
+	"k8s.io/utils/ptr"
 	"sigs.k8s.io/controller-runtime/pkg/client"
 	"sigs.k8s.io/controller-runtime/pkg/controller/controllerutil"
 
 	platformv1alpha1 "github.com/skquad-ai/skquad-platform-operator/api/v1alpha1"
+	"github.com/skquad-ai/skquad-platform-operator/internal/component"
 	"github.com/skquad-ai/skquad-platform-operator/internal/platform"
 )
 
 const (
-	apiServerPort         = 8080
-	apiServerInternalPort = 8081
-	apiServerMetricsPort  = 9091
+	apiServerPort        = 8080
+	apiServerMetricsPort = 9091
 )
 
-func (r *SkquadPlatformReconciler) reconcileApiServer(
+func (r reconciler) reconcileApiServer(
 	ctx context.Context, p *platformv1alpha1.SkquadPlatform,
 ) (bool, error) {
 	if err := r.ensureApiServerServiceAccount(ctx, p); err != nil {
@@ -65,13 +66,13 @@ func (r *SkquadPlatformReconciler) reconcileApiServer(
 	return r.ensureApiServerDeployment(ctx, p)
 }
 
-func (r *SkquadPlatformReconciler) ensureApiServerServiceAccount(
+func (r reconciler) ensureApiServerServiceAccount(
 	ctx context.Context, p *platformv1alpha1.SkquadPlatform,
 ) error {
-	return r.ensureServiceAccount(ctx, p, platform.ApiServerName(p), platform.ComponentApiServer)
+	return component.EnsureServiceAccount(ctx, r.Runtime, p, platform.ApiServerName(p), platform.ComponentApiServer)
 }
 
-func (r *SkquadPlatformReconciler) ensureApiServerRBAC(
+func (r reconciler) ensureApiServerRBAC(
 	ctx context.Context, p *platformv1alpha1.SkquadPlatform,
 ) error {
 	role := &rbacv1.Role{
@@ -150,7 +151,7 @@ func (r *SkquadPlatformReconciler) ensureApiServerRBAC(
 	return err
 }
 
-func (r *SkquadPlatformReconciler) ensureApiServerTokenReviewRBAC(
+func (r reconciler) ensureApiServerTokenReviewRBAC(
 	ctx context.Context, p *platformv1alpha1.SkquadPlatform,
 ) error {
 	name := platform.ApiServerTokenReviewName(p)
@@ -187,7 +188,7 @@ func (r *SkquadPlatformReconciler) ensureApiServerTokenReviewRBAC(
 	return err
 }
 
-func (r *SkquadPlatformReconciler) ensureTokenAdminServiceAccount(
+func (r reconciler) ensureTokenAdminServiceAccount(
 	ctx context.Context, p *platformv1alpha1.SkquadPlatform,
 ) error {
 	sa := &corev1.ServiceAccount{
@@ -198,25 +199,13 @@ func (r *SkquadPlatformReconciler) ensureTokenAdminServiceAccount(
 	}
 	_, err := controllerutil.CreateOrUpdate(ctx, r.Client, sa, func() error {
 		sa.Labels = platform.LabelsFor(p, platform.ComponentApiServer)
-		sa.AutomountServiceAccountToken = ptrTo(false)
+		sa.AutomountServiceAccountToken = ptr.To(false)
 		return controllerutil.SetControllerReference(p, sa, r.Scheme)
 	})
 	return err
 }
 
-func tokenAudience(p *platformv1alpha1.SkquadPlatform) string {
-	if p.Spec.TokenAuth != nil && p.Spec.TokenAuth.Audience != "" {
-		return p.Spec.TokenAuth.Audience
-	}
-	return "skquad-console"
-}
-
-func tokenSignInCommand(p *platformv1alpha1.SkquadPlatform) string {
-	return fmt.Sprintf("kubectl -n %s create token %s --audience=%s --duration=8h",
-		p.Namespace, platform.TokenAdminName(p), tokenAudience(p))
-}
-
-func (r *SkquadPlatformReconciler) ensureBreakGlassConfig(
+func (r reconciler) ensureBreakGlassConfig(
 	ctx context.Context, p *platformv1alpha1.SkquadPlatform,
 ) error {
 	bg := p.Spec.BreakGlass
@@ -244,7 +233,7 @@ func (r *SkquadPlatformReconciler) ensureBreakGlassConfig(
 	return err
 }
 
-func (r *SkquadPlatformReconciler) ensureApiServerServices(
+func (r reconciler) ensureApiServerServices(
 	ctx context.Context, p *platformv1alpha1.SkquadPlatform,
 ) error {
 	public := &corev1.Service{
@@ -275,7 +264,7 @@ func (r *SkquadPlatformReconciler) ensureApiServerServices(
 		internal.Spec.Selector = platform.SelectorFor(p, platform.ComponentApiServer)
 		internal.Spec.Ports = []corev1.ServicePort{{
 			Name:       "internal",
-			Port:       apiServerInternalPort,
+			Port:       platform.ApiServerInternalPort,
 			TargetPort: intstr.FromString("internal"),
 			Protocol:   corev1.ProtocolTCP,
 		}}
@@ -284,7 +273,7 @@ func (r *SkquadPlatformReconciler) ensureApiServerServices(
 	return err
 }
 
-func (r *SkquadPlatformReconciler) ensureApiServerDeployment(
+func (r reconciler) ensureApiServerDeployment(
 	ctx context.Context, p *platformv1alpha1.SkquadPlatform,
 ) (bool, error) {
 	spec := p.Spec.Components.ApiServer
@@ -294,7 +283,7 @@ func (r *SkquadPlatformReconciler) ensureApiServerDeployment(
 	}
 	_, err := controllerutil.CreateOrUpdate(ctx, r.Client, dep, func() error {
 		dep.Labels = platform.LabelsFor(p, platform.ComponentApiServer)
-		dep.Spec.Replicas = replicasOrOne(spec.Replicas)
+		dep.Spec.Replicas = component.ReplicasOrOne(spec.Replicas)
 		dep.Spec.Selector = &metav1.LabelSelector{MatchLabels: platform.SelectorFor(p, platform.ComponentApiServer)}
 		dep.Spec.Template.Labels = platform.LabelsFor(p, platform.ComponentApiServer)
 		dep.Spec.Template.Annotations = map[string]string{
@@ -311,7 +300,7 @@ func (r *SkquadPlatformReconciler) ensureApiServerDeployment(
 			ImagePullPolicy: platform.PullPolicy(platform.ComponentImage(p, platform.RepoApiServer, spec.ComponentSpec)),
 			Ports: []corev1.ContainerPort{
 				{Name: "http", ContainerPort: apiServerPort, Protocol: corev1.ProtocolTCP},
-				{Name: "internal", ContainerPort: apiServerInternalPort, Protocol: corev1.ProtocolTCP},
+				{Name: "internal", ContainerPort: platform.ApiServerInternalPort, Protocol: corev1.ProtocolTCP},
 				{Name: "metrics", ContainerPort: apiServerMetricsPort, Protocol: corev1.ProtocolTCP},
 			},
 			EnvFrom: []corev1.EnvFromSource{{
@@ -319,15 +308,15 @@ func (r *SkquadPlatformReconciler) ensureApiServerDeployment(
 					LocalObjectReference: corev1.LocalObjectReference{Name: breakGlassConfigName(p)},
 				},
 			}},
-			Env:       r.apiServerEnv(p),
+			Env:       Env(p),
 			Resources: platform.WithMemoryDefaults(spec.Resources, "128Mi", "512Mi"),
 			LivenessProbe: &corev1.Probe{
-				ProbeHandler:        httpProbe("/healthz", "http"),
+				ProbeHandler:        component.HTTPProbe("/healthz", "http"),
 				InitialDelaySeconds: 10,
 				PeriodSeconds:       10,
 			},
 			ReadinessProbe: &corev1.Probe{
-				ProbeHandler:  httpProbe("/healthz", "http"),
+				ProbeHandler:  component.HTTPProbe("/healthz", "http"),
 				PeriodSeconds: 5,
 			},
 		}}
@@ -337,16 +326,16 @@ func (r *SkquadPlatformReconciler) ensureApiServerDeployment(
 		return false, err
 	}
 
-	return deploymentReadyByKey(ctx, r.Client, client.ObjectKeyFromObject(dep))
+	return component.DeploymentReadyByKey(ctx, r.Client, client.ObjectKeyFromObject(dep))
 }
 
-func (r *SkquadPlatformReconciler) apiServerEnv(p *platformv1alpha1.SkquadPlatform) []corev1.EnvVar {
-	dbName, dbKey := databaseSecretRef(p)
-	masterKeyName, masterKeyKey := masterKeySecretRef(p)
+func Env(p *platformv1alpha1.SkquadPlatform) []corev1.EnvVar {
+	dbName, dbKey := platform.DatabaseSecretRef(p)
+	masterKeyName, masterKeyKey := platform.MasterKeySecretRef(p)
 
 	env := []corev1.EnvVar{
 		{Name: "SKQUAD_ADDR", Value: fmt.Sprintf(":%d", apiServerPort)},
-		{Name: "SKQUAD_INTERNAL_ADDR", Value: fmt.Sprintf(":%d", apiServerInternalPort)},
+		{Name: "SKQUAD_INTERNAL_ADDR", Value: fmt.Sprintf(":%d", platform.ApiServerInternalPort)},
 		{Name: "SKQUAD_METRICS_ADDR", Value: fmt.Sprintf(":%d", apiServerMetricsPort)},
 		{Name: "SKQUAD_INTERNAL_AUDIENCE", Value: platform.InternalAudience(p)},
 		{Name: "SKQUAD_VERSION", Value: p.Spec.Version},
@@ -354,13 +343,13 @@ func (r *SkquadPlatformReconciler) apiServerEnv(p *platformv1alpha1.SkquadPlatfo
 		{Name: "SKQUAD_K8S_ENABLED", Value: "true"},
 		{Name: "SKQUAD_K8S_NAMESPACE", Value: p.Namespace},
 		{Name: "SKQUAD_AGENT_IMAGE", Value: platform.ComponentImage(p, platform.RepoAgentRuntime, platformv1alpha1.ComponentSpec{})},
-		{Name: platform.EnvControlPlaneURL, Value: apiServerURL(p)},
-		{Name: "SKQUAD_LLM_GATEWAY_URL", Value: llmGatewayURL(p)},
-		{Name: "SKQUAD_LITELLM_ADMIN_URL", Value: llmGatewayURL(p)},
+		{Name: platform.EnvControlPlaneURL, Value: platform.ApiServerURL(p)},
+		{Name: "SKQUAD_LLM_GATEWAY_URL", Value: platform.LlmGatewayURL(p)},
+		{Name: "SKQUAD_LITELLM_ADMIN_URL", Value: platform.LlmGatewayURL(p)},
 		{Name: "SKQUAD_LLM_GATEWAY_DEPLOYMENT", Value: platform.LlmGatewayName(p)},
-		secretEnv("SKQUAD_LITELLM_MASTER_KEY", masterKeyName, masterKeyKey),
-		secretEnv("SKQUAD_GATEWAY_CALLBACK_TOKEN", masterKeyName, masterKeyKey),
-		secretEnv("SKQUAD_DATABASE_URL", dbName, dbKey),
+		component.SecretEnv("SKQUAD_LITELLM_MASTER_KEY", masterKeyName, masterKeyKey),
+		component.SecretEnv("SKQUAD_GATEWAY_CALLBACK_TOKEN", masterKeyName, masterKeyKey),
+		component.SecretEnv("SKQUAD_DATABASE_URL", dbName, dbKey),
 		{Name: "SKQUAD_MEMORY_EMBEDDINGS_ENABLED", Value: strconv.FormatBool(platform.EmbedderEnabled(p))},
 		{Name: "SKQUAD_AGENT_EGRESS_ENABLED", Value: strconv.FormatBool(platform.AgentEgressEnabled(p))},
 	}
@@ -368,13 +357,13 @@ func (r *SkquadPlatformReconciler) apiServerEnv(p *platformv1alpha1.SkquadPlatfo
 	if platform.EmbedderEnabled(p) {
 		env = append(env, corev1.EnvVar{
 			Name:  "SKQUAD_MEMORY_EMBEDDER_URL",
-			Value: fmt.Sprintf("http://%s.%s.svc.cluster.local:%d/v1", platform.EmbedderName(p), p.Namespace, embedderPort),
+			Value: fmt.Sprintf("http://%s.%s.svc.cluster.local:%d/v1", platform.EmbedderName(p), p.Namespace, platform.EmbedderPort),
 		})
 	}
 
 	if platform.ToolPlaneEnabled(p) {
 		env = append(env,
-			corev1.EnvVar{Name: "SKQUAD_TOOL_GATEWAY_URL", Value: toolGatewayURL(p)},
+			corev1.EnvVar{Name: "SKQUAD_TOOL_GATEWAY_URL", Value: platform.ToolGatewayURL(p)},
 			corev1.EnvVar{Name: "SKQUAD_INTERNAL_WORKLOAD_ROLES", Value: platform.GatewayServiceAccountUsername(p) + "=gateway"},
 		)
 	}
@@ -399,7 +388,7 @@ func (r *SkquadPlatformReconciler) apiServerEnv(p *platformv1alpha1.SkquadPlatfo
 			admins = append(admins, p.Spec.TokenAuth.AdditionalAdmins...)
 		}
 		env = append(env,
-			corev1.EnvVar{Name: "SKQUAD_TOKEN_AUTH_AUDIENCE", Value: tokenAudience(p)},
+			corev1.EnvVar{Name: "SKQUAD_TOKEN_AUTH_AUDIENCE", Value: platform.TokenAudience(p)},
 			corev1.EnvVar{Name: "SKQUAD_TOKEN_AUTH_ADMINS", Value: strings.Join(admins, ",")},
 		)
 	case platformv1alpha1.AuthModeDev:
@@ -410,16 +399,12 @@ func (r *SkquadPlatformReconciler) apiServerEnv(p *platformv1alpha1.SkquadPlatfo
 
 	if bg := p.Spec.BreakGlass; bg != nil && bg.CredentialsSecret != nil {
 		env = append(env,
-			optionalSecretEnv("SKQUAD_BREAKGLASS_PASSWORD_HASH", bg.CredentialsSecret.Name, "password-hash"),
-			optionalSecretEnv("SKQUAD_BREAKGLASS_JWT_KEY", bg.CredentialsSecret.Name, "jwt-key"),
+			component.OptionalSecretEnv("SKQUAD_BREAKGLASS_PASSWORD_HASH", bg.CredentialsSecret.Name, "password-hash"),
+			component.OptionalSecretEnv("SKQUAD_BREAKGLASS_JWT_KEY", bg.CredentialsSecret.Name, "jwt-key"),
 		)
 	}
 
 	return env
-}
-
-func apiServerURL(p *platformv1alpha1.SkquadPlatform) string {
-	return fmt.Sprintf("http://%s.%s.svc.cluster.local", platform.ApiServerName(p), p.Namespace)
 }
 
 func breakGlassConfigName(p *platformv1alpha1.SkquadPlatform) string {

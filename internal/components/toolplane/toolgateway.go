@@ -14,7 +14,7 @@ See the License for the specific language governing permissions and
 limitations under the License.
 */
 
-package controller
+package toolplane
 
 import (
 	"context"
@@ -29,15 +29,16 @@ import (
 	metav1 "k8s.io/apimachinery/pkg/apis/meta/v1"
 	"k8s.io/apimachinery/pkg/types"
 	"k8s.io/apimachinery/pkg/util/intstr"
+	"k8s.io/utils/ptr"
 	"sigs.k8s.io/controller-runtime/pkg/client"
 	"sigs.k8s.io/controller-runtime/pkg/controller/controllerutil"
 
 	platformv1alpha1 "github.com/skquad-ai/skquad-platform-operator/api/v1alpha1"
+	"github.com/skquad-ai/skquad-platform-operator/internal/component"
 	"github.com/skquad-ai/skquad-platform-operator/internal/platform"
 )
 
 const (
-	toolGatewayPort = 8080
 
 	// #nosec G101 -- a mount path, not a credential. The token is written
 	cpTokenPath = "/var/run/secrets/skquad/cp/token"
@@ -45,7 +46,7 @@ const (
 	toolGatewayTokenKey = "token"
 )
 
-func (r *SkquadPlatformReconciler) reconcileToolPlane(
+func (r reconciler) reconcileToolPlane(
 	ctx context.Context, p *platformv1alpha1.SkquadPlatform,
 ) (gatewayReady, canaryReady bool, err error) {
 	if err := r.ensureToolGatewayServiceAccount(ctx, p); err != nil {
@@ -55,12 +56,12 @@ func (r *SkquadPlatformReconciler) reconcileToolPlane(
 		return false, false, err
 	}
 	if platform.BrowserServiceEnabled(p) {
-		if err := r.ensureInternalToken(ctx, p, platform.BrowserTokenSecretName(p), platform.ComponentBrowserService, ""); err != nil {
+		if err := component.EnsureInternalToken(ctx, r.Runtime, p, platform.BrowserTokenSecretName(p), platform.ComponentBrowserService, ""); err != nil {
 			return false, false, err
 		}
 	}
 	if platform.TerminalServiceEnabled(p) {
-		if err := r.ensureInternalToken(ctx, p, platform.TerminalTokenSecretName(p), platform.ComponentTerminalService, ""); err != nil {
+		if err := component.EnsureInternalToken(ctx, r.Runtime, p, platform.TerminalTokenSecretName(p), platform.ComponentTerminalService, ""); err != nil {
 			return false, false, err
 		}
 	}
@@ -80,30 +81,30 @@ func (r *SkquadPlatformReconciler) reconcileToolPlane(
 	return gatewayReady, canaryReady, err
 }
 
-func (r *SkquadPlatformReconciler) removeToolPlane(
+func (r reconciler) removeToolPlane(
 	ctx context.Context, p *platformv1alpha1.SkquadPlatform,
 ) error {
 	gw, canary := platform.ToolGatewayName(p), platform.FenceCanaryName(p)
-	if err := r.deleteOwned(ctx, p, gw,
+	if err := component.DeleteOwned(ctx, r.Runtime, p, gw,
 		&appsv1.Deployment{}, &corev1.Service{}, &corev1.ServiceAccount{}); err != nil {
 		return err
 	}
-	if err := r.deleteOwned(ctx, p, canary,
+	if err := component.DeleteOwned(ctx, r.Runtime, p, canary,
 		&appsv1.Deployment{}, &corev1.Service{}, &policyv1.PodDisruptionBudget{}); err != nil {
 		return err
 	}
 	for _, name := range []string{gw + "-ingress", gw + "-egress", canary + "-ingress"} {
-		if err := r.deleteOwned(ctx, p, name, &networkingv1.NetworkPolicy{}); err != nil {
+		if err := component.DeleteOwned(ctx, r.Runtime, p, name, &networkingv1.NetworkPolicy{}); err != nil {
 			return err
 		}
 	}
 	return nil
 }
 
-func (r *SkquadPlatformReconciler) ensureToolGatewayServiceAccount(
+func (r reconciler) ensureToolGatewayServiceAccount(
 	ctx context.Context, p *platformv1alpha1.SkquadPlatform,
 ) error {
-	return r.ensureServiceAccount(ctx, p, platform.ToolGatewayName(p), platform.ComponentToolGateway)
+	return component.EnsureServiceAccount(ctx, r.Runtime, p, platform.ToolGatewayName(p), platform.ComponentToolGateway)
 }
 
 func toolGatewayTokenRef(p *platformv1alpha1.SkquadPlatform) (name, key string) {
@@ -117,7 +118,7 @@ func toolGatewayTokenRef(p *platformv1alpha1.SkquadPlatform) (name, key string) 
 	return platform.ToolGatewaySecretName(p), toolGatewayTokenKey
 }
 
-func (r *SkquadPlatformReconciler) ensureToolGatewaySecret(
+func (r reconciler) ensureToolGatewaySecret(
 	ctx context.Context, p *platformv1alpha1.SkquadPlatform,
 ) error {
 	if p.Spec.Components.ToolGateway.InternalTokenSecret != nil {
@@ -134,7 +135,7 @@ func (r *SkquadPlatformReconciler) ensureToolGatewaySecret(
 		return err
 	}
 
-	token, err := randomPassword()
+	token, err := component.RandomPassword()
 	if err != nil {
 		return err
 	}
@@ -153,7 +154,7 @@ func (r *SkquadPlatformReconciler) ensureToolGatewaySecret(
 	return r.Create(ctx, secret)
 }
 
-func (r *SkquadPlatformReconciler) ensureToolGatewayService(
+func (r reconciler) ensureToolGatewayService(
 	ctx context.Context, p *platformv1alpha1.SkquadPlatform,
 ) error {
 	svc := &corev1.Service{
@@ -165,7 +166,7 @@ func (r *SkquadPlatformReconciler) ensureToolGatewayService(
 		svc.Spec.Selector = platform.SelectorFor(p, platform.ComponentToolGateway)
 		svc.Spec.Ports = []corev1.ServicePort{{
 			Name:       "http",
-			Port:       toolGatewayPort,
+			Port:       platform.ToolGatewayPort,
 			TargetPort: intstr.FromString("http"),
 			Protocol:   corev1.ProtocolTCP,
 		}}
@@ -174,7 +175,7 @@ func (r *SkquadPlatformReconciler) ensureToolGatewayService(
 	return err
 }
 
-func (r *SkquadPlatformReconciler) ensureToolGatewayPolicies(
+func (r reconciler) ensureToolGatewayPolicies(
 	ctx context.Context, p *platformv1alpha1.SkquadPlatform,
 ) error {
 	egress := &networkingv1.NetworkPolicy{
@@ -192,8 +193,8 @@ func (r *SkquadPlatformReconciler) ensureToolGatewayPolicies(
 					},
 				}},
 				Ports: []networkingv1.NetworkPolicyPort{
-					{Protocol: ptrTo(corev1.ProtocolUDP), Port: ptrTo(intstr.FromInt32(53))},
-					{Protocol: ptrTo(corev1.ProtocolTCP), Port: ptrTo(intstr.FromInt32(53))},
+					{Protocol: ptr.To(corev1.ProtocolUDP), Port: ptr.To(intstr.FromInt32(53))},
+					{Protocol: ptr.To(corev1.ProtocolTCP), Port: ptr.To(intstr.FromInt32(53))},
 				},
 			},
 			{
@@ -206,7 +207,7 @@ func (r *SkquadPlatformReconciler) ensureToolGatewayPolicies(
 					},
 				}},
 				Ports: []networkingv1.NetworkPolicyPort{
-					{Protocol: ptrTo(corev1.ProtocolTCP), Port: ptrTo(intstr.FromInt32(apiServerInternalPort))},
+					{Protocol: ptr.To(corev1.ProtocolTCP), Port: ptr.To(intstr.FromInt32(platform.ApiServerInternalPort))},
 				},
 			},
 		}
@@ -221,7 +222,7 @@ func (r *SkquadPlatformReconciler) ensureToolGatewayPolicies(
 					},
 				}},
 				Ports: []networkingv1.NetworkPolicyPort{
-					{Protocol: ptrTo(corev1.ProtocolTCP), Port: ptrTo(intstr.FromInt32(browserServicePort))},
+					{Protocol: ptr.To(corev1.ProtocolTCP), Port: ptr.To(intstr.FromInt32(platform.BrowserServicePort))},
 				},
 			})
 		}
@@ -236,7 +237,7 @@ func (r *SkquadPlatformReconciler) ensureToolGatewayPolicies(
 					},
 				}},
 				Ports: []networkingv1.NetworkPolicyPort{
-					{Protocol: ptrTo(corev1.ProtocolTCP), Port: ptrTo(intstr.FromInt32(terminalServicePort))},
+					{Protocol: ptr.To(corev1.ProtocolTCP), Port: ptr.To(intstr.FromInt32(platform.TerminalServicePort))},
 				},
 			})
 		}
@@ -251,7 +252,7 @@ func (r *SkquadPlatformReconciler) ensureToolGatewayPolicies(
 					},
 				}},
 				Ports: []networkingv1.NetworkPolicyPort{
-					{Protocol: ptrTo(corev1.ProtocolTCP), Port: ptrTo(intstr.FromInt32(k8sMcpPort))},
+					{Protocol: ptr.To(corev1.ProtocolTCP), Port: ptr.To(intstr.FromInt32(platform.K8sMcpPort))},
 				},
 			})
 		}
@@ -259,12 +260,12 @@ func (r *SkquadPlatformReconciler) ensureToolGatewayPolicies(
 			To: []networkingv1.NetworkPolicyPeer{{
 				IPBlock: &networkingv1.IPBlock{
 					CIDR:   "0.0.0.0/0",
-					Except: clusterCIDRs(p),
+					Except: platform.ClusterCIDRs(p),
 				},
 			}},
 			Ports: []networkingv1.NetworkPolicyPort{
-				{Protocol: ptrTo(corev1.ProtocolTCP), Port: ptrTo(intstr.FromInt32(80))},
-				{Protocol: ptrTo(corev1.ProtocolTCP), Port: ptrTo(intstr.FromInt32(443))},
+				{Protocol: ptr.To(corev1.ProtocolTCP), Port: ptr.To(intstr.FromInt32(80))},
+				{Protocol: ptr.To(corev1.ProtocolTCP), Port: ptr.To(intstr.FromInt32(443))},
 			},
 		})
 		egress.Spec.Egress = rules
@@ -283,7 +284,7 @@ func (r *SkquadPlatformReconciler) ensureToolGatewayPolicies(
 		ingress.Spec.PolicyTypes = []networkingv1.PolicyType{networkingv1.PolicyTypeIngress}
 		ingress.Spec.Ingress = []networkingv1.NetworkPolicyIngressRule{{
 			Ports: []networkingv1.NetworkPolicyPort{
-				{Protocol: ptrTo(corev1.ProtocolTCP), Port: ptrTo(intstr.FromString("http"))},
+				{Protocol: ptr.To(corev1.ProtocolTCP), Port: ptr.To(intstr.FromString("http"))},
 			},
 		}}
 		return controllerutil.SetControllerReference(p, ingress, r.Scheme)
@@ -291,11 +292,7 @@ func (r *SkquadPlatformReconciler) ensureToolGatewayPolicies(
 	return err
 }
 
-func clusterCIDRs(p *platformv1alpha1.SkquadPlatform) []string {
-	return p.Spec.Components.ToolGateway.ClusterCIDRs
-}
-
-func (r *SkquadPlatformReconciler) ensureToolGatewayDeployment(
+func (r reconciler) ensureToolGatewayDeployment(
 	ctx context.Context, p *platformv1alpha1.SkquadPlatform,
 ) (bool, error) {
 	spec := p.Spec.Components.ToolGateway
@@ -306,17 +303,17 @@ func (r *SkquadPlatformReconciler) ensureToolGatewayDeployment(
 	}
 	_, err := controllerutil.CreateOrUpdate(ctx, r.Client, dep, func() error {
 		dep.Labels = platform.LabelsFor(p, platform.ComponentToolGateway)
-		dep.Spec.Replicas = replicasOrOne(spec.Replicas)
+		dep.Spec.Replicas = component.ReplicasOrOne(spec.Replicas)
 		dep.Spec.Selector = &metav1.LabelSelector{MatchLabels: platform.SelectorFor(p, platform.ComponentToolGateway)}
 		dep.Spec.Template.Labels = platform.LabelsFor(p, platform.ComponentToolGateway)
 		dep.Spec.Template.Spec.ServiceAccountName = platform.ToolGatewayName(p)
-		dep.Spec.Template.Spec.AutomountServiceAccountToken = ptrTo(false)
+		dep.Spec.Template.Spec.AutomountServiceAccountToken = ptr.To(false)
 		dep.Spec.Template.Spec.NodeSelector = spec.NodeSelector
 		dep.Spec.Template.Spec.Tolerations = spec.Tolerations
 		dep.Spec.Template.Spec.SecurityContext = &corev1.PodSecurityContext{
-			RunAsNonRoot:   ptrTo(true),
-			RunAsUser:      ptrTo(int64(65532)),
-			RunAsGroup:     ptrTo(int64(65532)),
+			RunAsNonRoot:   ptr.To(true),
+			RunAsUser:      ptr.To(int64(65532)),
+			RunAsGroup:     ptr.To(int64(65532)),
 			SeccompProfile: &corev1.SeccompProfile{Type: corev1.SeccompProfileTypeRuntimeDefault},
 		}
 		dep.Spec.Template.Spec.Volumes = []corev1.Volume{{
@@ -326,7 +323,7 @@ func (r *SkquadPlatformReconciler) ensureToolGatewayDeployment(
 					Sources: []corev1.VolumeProjection{{
 						ServiceAccountToken: &corev1.ServiceAccountTokenProjection{
 							Audience:          platform.InternalAudience(p),
-							ExpirationSeconds: ptrTo(int64(600)),
+							ExpirationSeconds: ptr.To(int64(600)),
 							Path:              path.Base(cpTokenPath),
 						},
 					}},
@@ -334,9 +331,9 @@ func (r *SkquadPlatformReconciler) ensureToolGatewayDeployment(
 			},
 		}}
 		env := []corev1.EnvVar{
-			{Name: "SKQUAD_TOOL_GATEWAY_ADDR", Value: fmt.Sprintf(":%d", toolGatewayPort)},
+			{Name: "SKQUAD_TOOL_GATEWAY_ADDR", Value: fmt.Sprintf(":%d", platform.ToolGatewayPort)},
 			{Name: "SKQUAD_TOOL_GATEWAY_ENABLED", Value: "true"},
-			{Name: "SKQUAD_CP_INTERNAL_URL", Value: apiServerInternalURL(p)},
+			{Name: "SKQUAD_CP_INTERNAL_URL", Value: platform.ApiServerInternalURL(p)},
 			{Name: "SKQUAD_CP_TOKEN_FILE", Value: cpTokenPath},
 			{Name: "SKQUAD_TOOL_GATEWAY_AUDIT_SINK", Value: "stdout"},
 			{Name: "SKQUAD_TOOL_GATEWAY_BOUNDARY_VERIFIER", Value: "probe"},
@@ -344,16 +341,16 @@ func (r *SkquadPlatformReconciler) ensureToolGatewayDeployment(
 			{Name: "SKQUAD_TOOL_GATEWAY_BOUNDARY_PROBE_INTERVAL", Value: "10s"},
 			{Name: "SKQUAD_TOOL_GATEWAY_BOUNDARY_PROBE_TIMEOUT", Value: "2s"},
 			{Name: "SKQUAD_TOOL_GATEWAY_BOUNDARY_PROBE_REQUIRED", Value: "3"},
-			optionalSecretEnv("SKQUAD_GATEWAY_INTERNAL_TOKEN", tokenName, tokenKey),
+			component.OptionalSecretEnv("SKQUAD_GATEWAY_INTERNAL_TOKEN", tokenName, tokenKey),
 		}
 		if platform.BrowserServiceEnabled(p) {
 			env = append(env,
-				optionalSecretEnv("SKQUAD_BROWSER_INTERNAL_TOKEN", platform.BrowserTokenSecretName(p), "token"))
+				component.OptionalSecretEnv("SKQUAD_BROWSER_INTERNAL_TOKEN", platform.BrowserTokenSecretName(p), "token"))
 		}
 		if platform.TerminalServiceEnabled(p) {
 			env = append(env,
-				corev1.EnvVar{Name: "SKQUAD_TERMINAL_SERVICE_URL", Value: terminalServiceURL(p)},
-				optionalSecretEnv("SKQUAD_TERMINAL_INTERNAL_TOKEN", platform.TerminalTokenSecretName(p), "token"))
+				corev1.EnvVar{Name: "SKQUAD_TERMINAL_SERVICE_URL", Value: platform.TerminalServiceURL(p)},
+				component.OptionalSecretEnv("SKQUAD_TERMINAL_INTERNAL_TOKEN", platform.TerminalTokenSecretName(p), "token"))
 		}
 		dep.Spec.Template.Spec.Containers = []corev1.Container{{
 			Name:            "tool-gateway",
@@ -361,7 +358,7 @@ func (r *SkquadPlatformReconciler) ensureToolGatewayDeployment(
 			ImagePullPolicy: platform.PullPolicy(platform.ComponentImage(p, platform.RepoToolGateway, spec.ComponentSpec)),
 			Ports: []corev1.ContainerPort{{
 				Name:          "http",
-				ContainerPort: toolGatewayPort,
+				ContainerPort: platform.ToolGatewayPort,
 				Protocol:      corev1.ProtocolTCP,
 			}},
 			Env: env,
@@ -371,19 +368,19 @@ func (r *SkquadPlatformReconciler) ensureToolGatewayDeployment(
 				ReadOnly:  true,
 			}},
 			SecurityContext: &corev1.SecurityContext{
-				AllowPrivilegeEscalation: ptrTo(false),
-				ReadOnlyRootFilesystem:   ptrTo(true),
+				AllowPrivilegeEscalation: ptr.To(false),
+				ReadOnlyRootFilesystem:   ptr.To(true),
 				Capabilities:             &corev1.Capabilities{Drop: []corev1.Capability{"ALL"}},
 			},
 			Resources: platform.WithMemoryDefaults(spec.Resources, "64Mi", "256Mi"),
 			LivenessProbe: &corev1.Probe{
-				ProbeHandler:     httpProbe("/healthz", "http"),
+				ProbeHandler:     component.HTTPProbe("/healthz", "http"),
 				PeriodSeconds:    15,
 				TimeoutSeconds:   3,
 				FailureThreshold: 3,
 			},
 			ReadinessProbe: &corev1.Probe{
-				ProbeHandler:     httpProbe("/readyz", "http"),
+				ProbeHandler:     component.HTTPProbe("/readyz", "http"),
 				PeriodSeconds:    5,
 				TimeoutSeconds:   3,
 				FailureThreshold: 2,
@@ -395,15 +392,5 @@ func (r *SkquadPlatformReconciler) ensureToolGatewayDeployment(
 		return false, err
 	}
 
-	return deploymentReadyByKey(ctx, r.Client, client.ObjectKeyFromObject(dep))
-}
-
-func apiServerInternalURL(p *platformv1alpha1.SkquadPlatform) string {
-	return fmt.Sprintf("http://%s.%s.svc.cluster.local:%d",
-		platform.ApiServerInternalName(p), p.Namespace, apiServerInternalPort)
-}
-
-func toolGatewayURL(p *platformv1alpha1.SkquadPlatform) string {
-	return fmt.Sprintf("http://%s.%s.svc.cluster.local:%d",
-		platform.ToolGatewayName(p), p.Namespace, toolGatewayPort)
+	return component.DeploymentReadyByKey(ctx, r.Client, client.ObjectKeyFromObject(dep))
 }

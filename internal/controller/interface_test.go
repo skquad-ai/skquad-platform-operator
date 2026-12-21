@@ -26,6 +26,7 @@ import (
 	"k8s.io/apimachinery/pkg/api/errors"
 	metav1 "k8s.io/apimachinery/pkg/apis/meta/v1"
 	"k8s.io/apimachinery/pkg/types"
+	"k8s.io/utils/ptr"
 
 	platformv1alpha1 "github.com/skquad-ai/skquad-platform-operator/api/v1alpha1"
 )
@@ -99,7 +100,7 @@ var _ = Describe("Interface phase", func() {
 
 	It("switches memory embeddings off when the embedder is disabled", func() {
 		p := validPlatform(name)
-		p.Spec.Components.Embedder.Enabled = ptrTo(false)
+		p.Spec.Components.Embedder.Enabled = ptr.To(false)
 		driveToInterface(p)
 
 		var api appsv1.Deployment
@@ -124,7 +125,7 @@ var _ = Describe("Interface phase", func() {
 
 		var stored platformv1alpha1.SkquadPlatform
 		Expect(k8sClient.Get(ctx, key, &stored)).To(Succeed())
-		stored.Spec.Components.Embedder.Enabled = ptrTo(false)
+		stored.Spec.Components.Embedder.Enabled = ptr.To(false)
 		Expect(k8sClient.Update(ctx, &stored)).To(Succeed())
 
 		_, err := reconcileOnce(ctx, key)

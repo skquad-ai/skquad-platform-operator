@@ -14,7 +14,7 @@ See the License for the specific language governing permissions and
 limitations under the License.
 */
 
-package controller
+package toolplane
 
 import (
 	"context"
@@ -26,10 +26,12 @@ import (
 	policyv1 "k8s.io/api/policy/v1"
 	metav1 "k8s.io/apimachinery/pkg/apis/meta/v1"
 	"k8s.io/apimachinery/pkg/util/intstr"
+	"k8s.io/utils/ptr"
 	"sigs.k8s.io/controller-runtime/pkg/client"
 	"sigs.k8s.io/controller-runtime/pkg/controller/controllerutil"
 
 	platformv1alpha1 "github.com/skquad-ai/skquad-platform-operator/api/v1alpha1"
+	"github.com/skquad-ai/skquad-platform-operator/internal/component"
 	"github.com/skquad-ai/skquad-platform-operator/internal/platform"
 )
 
@@ -41,7 +43,7 @@ const (
 	canaryPortHTTPS = 443
 )
 
-func (r *SkquadPlatformReconciler) reconcileFenceCanary(
+func (r reconciler) reconcileFenceCanary(
 	ctx context.Context, p *platformv1alpha1.SkquadPlatform,
 ) (bool, error) {
 	if err := r.ensureFenceCanaryService(ctx, p); err != nil {
@@ -75,7 +77,7 @@ func canaryDrain(p *platformv1alpha1.SkquadPlatform) int32 {
 	return defaultCanaryDrain
 }
 
-func (r *SkquadPlatformReconciler) ensureFenceCanaryService(
+func (r reconciler) ensureFenceCanaryService(
 	ctx context.Context, p *platformv1alpha1.SkquadPlatform,
 ) error {
 	svc := &corev1.Service{
@@ -105,7 +107,7 @@ func (r *SkquadPlatformReconciler) ensureFenceCanaryService(
 	return err
 }
 
-func (r *SkquadPlatformReconciler) ensureFenceCanaryPolicy(
+func (r reconciler) ensureFenceCanaryPolicy(
 	ctx context.Context, p *platformv1alpha1.SkquadPlatform,
 ) error {
 	policy := &networkingv1.NetworkPolicy{
@@ -117,8 +119,8 @@ func (r *SkquadPlatformReconciler) ensureFenceCanaryPolicy(
 		policy.Spec.PolicyTypes = []networkingv1.PolicyType{networkingv1.PolicyTypeIngress}
 		policy.Spec.Ingress = []networkingv1.NetworkPolicyIngressRule{{
 			Ports: []networkingv1.NetworkPolicyPort{
-				{Protocol: ptrTo(corev1.ProtocolTCP), Port: ptrTo(intstr.FromInt32(canaryPortHTTP))},
-				{Protocol: ptrTo(corev1.ProtocolTCP), Port: ptrTo(intstr.FromInt32(canaryPortHTTPS))},
+				{Protocol: ptr.To(corev1.ProtocolTCP), Port: ptr.To(intstr.FromInt32(canaryPortHTTP))},
+				{Protocol: ptr.To(corev1.ProtocolTCP), Port: ptr.To(intstr.FromInt32(canaryPortHTTPS))},
 			},
 		}}
 		return controllerutil.SetControllerReference(p, policy, r.Scheme)
@@ -126,7 +128,7 @@ func (r *SkquadPlatformReconciler) ensureFenceCanaryPolicy(
 	return err
 }
 
-func (r *SkquadPlatformReconciler) ensureFenceCanaryBudget(
+func (r reconciler) ensureFenceCanaryBudget(
 	ctx context.Context, p *platformv1alpha1.SkquadPlatform,
 ) error {
 	name := platform.FenceCanaryName(p)
@@ -141,14 +143,14 @@ func (r *SkquadPlatformReconciler) ensureFenceCanaryBudget(
 
 	_, err := controllerutil.CreateOrUpdate(ctx, r.Client, budget, func() error {
 		budget.Labels = platform.LabelsFor(p, platform.ComponentFenceCanary)
-		budget.Spec.MaxUnavailable = ptrTo(intstr.FromInt32(1))
+		budget.Spec.MaxUnavailable = ptr.To(intstr.FromInt32(1))
 		budget.Spec.Selector = &metav1.LabelSelector{MatchLabels: platform.SelectorFor(p, platform.ComponentFenceCanary)}
 		return controllerutil.SetControllerReference(p, budget, r.Scheme)
 	})
 	return err
 }
 
-func (r *SkquadPlatformReconciler) ensureFenceCanaryDeployment(
+func (r reconciler) ensureFenceCanaryDeployment(
 	ctx context.Context, p *platformv1alpha1.SkquadPlatform,
 ) (bool, error) {
 	drain := canaryDrain(p)
@@ -158,19 +160,19 @@ func (r *SkquadPlatformReconciler) ensureFenceCanaryDeployment(
 	}
 	_, err := controllerutil.CreateOrUpdate(ctx, r.Client, dep, func() error {
 		dep.Labels = platform.LabelsFor(p, platform.ComponentFenceCanary)
-		dep.Spec.Replicas = ptrTo(canaryReplicas(p))
+		dep.Spec.Replicas = ptr.To(canaryReplicas(p))
 		dep.Spec.Selector = &metav1.LabelSelector{MatchLabels: platform.SelectorFor(p, platform.ComponentFenceCanary)}
 		dep.Spec.Strategy = appsv1.DeploymentStrategy{
 			Type: appsv1.RollingUpdateDeploymentStrategyType,
 			RollingUpdate: &appsv1.RollingUpdateDeployment{
-				MaxUnavailable: ptrTo(intstr.FromInt32(0)),
-				MaxSurge:       ptrTo(intstr.FromInt32(1)),
+				MaxUnavailable: ptr.To(intstr.FromInt32(0)),
+				MaxSurge:       ptr.To(intstr.FromInt32(1)),
 			},
 		}
 		dep.Spec.Template.Labels = platform.LabelsFor(p, platform.ComponentFenceCanary)
-		dep.Spec.Template.Spec.AutomountServiceAccountToken = ptrTo(false)
-		dep.Spec.Template.Spec.EnableServiceLinks = ptrTo(false)
-		dep.Spec.Template.Spec.TerminationGracePeriodSeconds = ptrTo(int64(drain) + 10)
+		dep.Spec.Template.Spec.AutomountServiceAccountToken = ptr.To(false)
+		dep.Spec.Template.Spec.EnableServiceLinks = ptr.To(false)
+		dep.Spec.Template.Spec.TerminationGracePeriodSeconds = ptr.To(int64(drain) + 10)
 		dep.Spec.Template.Spec.NodeSelector = p.Spec.Components.ToolGateway.NodeSelector
 		dep.Spec.Template.Spec.Tolerations = p.Spec.Components.ToolGateway.Tolerations
 		dep.Spec.Template.Spec.Affinity = &corev1.Affinity{
@@ -185,9 +187,9 @@ func (r *SkquadPlatformReconciler) ensureFenceCanaryDeployment(
 			},
 		}
 		dep.Spec.Template.Spec.SecurityContext = &corev1.PodSecurityContext{
-			RunAsNonRoot:   ptrTo(true),
-			RunAsUser:      ptrTo(int64(65532)),
-			RunAsGroup:     ptrTo(int64(65532)),
+			RunAsNonRoot:   ptr.To(true),
+			RunAsUser:      ptr.To(int64(65532)),
+			RunAsGroup:     ptr.To(int64(65532)),
 			SeccompProfile: &corev1.SeccompProfile{Type: corev1.SeccompProfileTypeRuntimeDefault},
 			Sysctls: []corev1.Sysctl{{
 				Name:  "net.ipv4.ip_unprivileged_port_start",
@@ -208,8 +210,8 @@ func (r *SkquadPlatformReconciler) ensureFenceCanaryDeployment(
 			},
 			Resources: platform.WithMemoryDefaults(corev1.ResourceRequirements{}, "32Mi", "128Mi"),
 			SecurityContext: &corev1.SecurityContext{
-				AllowPrivilegeEscalation: ptrTo(false),
-				ReadOnlyRootFilesystem:   ptrTo(true),
+				AllowPrivilegeEscalation: ptr.To(false),
+				ReadOnlyRootFilesystem:   ptr.To(true),
 				Capabilities:             &corev1.Capabilities{Drop: []corev1.Capability{"ALL"}},
 			},
 			ReadinessProbe: &corev1.Probe{
@@ -235,5 +237,5 @@ func (r *SkquadPlatformReconciler) ensureFenceCanaryDeployment(
 		return false, err
 	}
 
-	return deploymentReadyByKey(ctx, r.Client, client.ObjectKeyFromObject(dep))
+	return component.DeploymentReadyByKey(ctx, r.Client, client.ObjectKeyFromObject(dep))
 }

@@ -28,8 +28,10 @@ import (
 	"k8s.io/apimachinery/pkg/api/meta"
 	metav1 "k8s.io/apimachinery/pkg/apis/meta/v1"
 	"k8s.io/apimachinery/pkg/types"
+	"k8s.io/utils/ptr"
 
 	platformv1alpha1 "github.com/skquad-ai/skquad-platform-operator/api/v1alpha1"
+	"github.com/skquad-ai/skquad-platform-operator/internal/components/toolplane"
 )
 
 // markDeploymentReady fakes what a kubelet would do, so a phase gated on a
@@ -147,7 +149,7 @@ var _ = Describe("Tool plane", func() {
 			Expect(projected.Audience).To(Equal(name + "-api-server.default.svc/internal"))
 
 			// It must not get an ordinary API token as well.
-			Expect(dep.Spec.Template.Spec.AutomountServiceAccountToken).To(Equal(ptrTo(false)))
+			Expect(dep.Spec.Template.Spec.AutomountServiceAccountToken).To(Equal(ptr.To(false)))
 		})
 
 		It("tells the api-server which ServiceAccount may act as the gateway", func() {
@@ -272,9 +274,9 @@ var _ = Describe("Tool plane", func() {
 		})
 
 		It("names the likely cause once the canary has had its chance", func() {
-			old := canaryPatience
-			canaryPatience = 0
-			defer func() { canaryPatience = old }()
+			old := toolplane.CanaryPatience
+			toolplane.CanaryPatience = 0
+			defer func() { toolplane.CanaryPatience = old }()
 
 			_, err := reconcileOnce(ctx, key)
 			Expect(err).NotTo(HaveOccurred())

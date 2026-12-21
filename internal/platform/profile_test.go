@@ -14,11 +14,12 @@ See the License for the specific language governing permissions and
 limitations under the License.
 */
 
-package controller
+package platform_test
 
 import (
 	. "github.com/onsi/ginkgo/v2"
 	. "github.com/onsi/gomega"
+	"k8s.io/utils/ptr"
 
 	platformv1alpha1 "github.com/skquad-ai/skquad-platform-operator/api/v1alpha1"
 	"github.com/skquad-ai/skquad-platform-operator/internal/platform"
@@ -81,14 +82,14 @@ var _ = Describe("Profiles", func() {
 
 	It("still turns a quarantined service on by its own switch", func() {
 		p := withProfile(platformv1alpha1.ProfileMinimal)
-		p.Spec.Components.AgentEgress.Enabled = ptrTo(true)
+		p.Spec.Components.AgentEgress.Enabled = ptr.To(true)
 		p.Spec.Components.AgentEgress.SpoofDrillPassedOn = "2026-12-21"
 		Expect(platform.AgentEgressEnabled(p)).To(BeTrue())
 		Expect(platform.HTTPProxyEnabled(p)).To(BeTrue())
 
 		off := withProfile(platformv1alpha1.ProfileStandard)
-		off.Spec.Components.BrowserService.Enabled = ptrTo(false)
-		off.Spec.Components.TerminalService.Enabled = ptrTo(false)
+		off.Spec.Components.BrowserService.Enabled = ptr.To(false)
+		off.Spec.Components.TerminalService.Enabled = ptr.To(false)
 		Expect(platform.BrowserServiceEnabled(off)).To(BeFalse())
 		Expect(platform.TerminalServiceEnabled(off)).To(BeFalse())
 		Expect(platform.HTTPProxyEnabled(off)).To(BeFalse())
@@ -96,17 +97,17 @@ var _ = Describe("Profiles", func() {
 
 	It("lets a component override the profile in both directions", func() {
 		off := withProfile(platformv1alpha1.ProfileStandard)
-		off.Spec.Components.Embedder.Enabled = ptrTo(false)
+		off.Spec.Components.Embedder.Enabled = ptr.To(false)
 		Expect(platform.EmbedderEnabled(off)).To(BeFalse())
 		Expect(platform.WebConsoleEnabled(off)).To(BeTrue())
 
 		on := withProfile(platformv1alpha1.ProfileMinimal)
-		on.Spec.Components.ToolGateway.Enabled = ptrTo(true)
+		on.Spec.Components.ToolGateway.Enabled = ptr.To(true)
 		Expect(platform.ToolPlaneEnabled(on)).To(BeTrue())
 		Expect(platform.EmbedderEnabled(on)).To(BeFalse())
 
 		noUI := withProfile(platformv1alpha1.ProfileMinimal)
-		noUI.Spec.Components.WebConsole.Enabled = ptrTo(false)
+		noUI.Spec.Components.WebConsole.Enabled = ptr.To(false)
 		Expect(platform.WebConsoleEnabled(noUI)).To(BeFalse())
 	})
 

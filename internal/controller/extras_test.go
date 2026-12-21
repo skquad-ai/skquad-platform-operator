@@ -28,9 +28,11 @@ import (
 	"k8s.io/apimachinery/pkg/api/meta"
 	metav1 "k8s.io/apimachinery/pkg/apis/meta/v1"
 	"k8s.io/apimachinery/pkg/types"
+	"k8s.io/utils/ptr"
 	"sigs.k8s.io/controller-runtime/pkg/reconcile"
 
 	platformv1alpha1 "github.com/skquad-ai/skquad-platform-operator/api/v1alpha1"
+	"github.com/skquad-ai/skquad-platform-operator/internal/components/skquadoperator"
 )
 
 var _ = Describe("A platform that converges", func() {
@@ -45,8 +47,8 @@ var _ = Describe("A platform that converges", func() {
 
 	core := func() *platformv1alpha1.SkquadPlatform {
 		p := validPlatform(name)
-		p.Spec.Components.BrowserService.Enabled = ptrTo(false)
-		p.Spec.Components.TerminalService.Enabled = ptrTo(false)
+		p.Spec.Components.BrowserService.Enabled = ptr.To(false)
+		p.Spec.Components.TerminalService.Enabled = ptr.To(false)
 		return p
 	}
 
@@ -114,7 +116,7 @@ var _ = Describe("A platform that converges", func() {
 			}
 		}
 		Expect(bindRule).NotTo(BeNil(), "it binds the workspace role into squad namespaces")
-		Expect(bindRule.ResourceNames).To(ConsistOf(agentWorkspaceExecRole))
+		Expect(bindRule.ResourceNames).To(ConsistOf(skquadoperator.AgentWorkspaceExecRole))
 	})
 
 	It("lets the skquad operator manage the squad quota", func() {
@@ -135,7 +137,7 @@ var _ = Describe("A platform that converges", func() {
 					Expect(rule.Verbs).To(ConsistOf("create"))
 					create = true
 				} else {
-					Expect(rule.ResourceNames).To(ConsistOf(squadQuotaName))
+					Expect(rule.ResourceNames).To(ConsistOf(skquadoperator.SquadQuotaName))
 					Expect(rule.Verbs).To(ConsistOf("get", "patch", "update", "delete"))
 					named = true
 				}
@@ -183,7 +185,7 @@ var _ = Describe("A platform that converges", func() {
 		}
 
 		var shared rbacv1.ClusterRole
-		err := k8sClient.Get(ctx, types.NamespacedName{Name: agentWorkspaceExecRole}, &shared)
+		err := k8sClient.Get(ctx, types.NamespacedName{Name: skquadoperator.AgentWorkspaceExecRole}, &shared)
 		Expect(errors.IsNotFound(err)).To(BeTrue(), "the last platform takes the shared workspace role with it")
 	})
 
@@ -199,10 +201,10 @@ var _ = Describe("A platform that converges", func() {
 		deletePlatform(ctx, key)
 
 		var shared rbacv1.ClusterRole
-		Expect(k8sClient.Get(ctx, types.NamespacedName{Name: agentWorkspaceExecRole}, &shared)).To(Succeed())
+		Expect(k8sClient.Get(ctx, types.NamespacedName{Name: skquadoperator.AgentWorkspaceExecRole}, &shared)).To(Succeed())
 
 		deletePlatform(ctx, otherKey)
-		err = k8sClient.Get(ctx, types.NamespacedName{Name: agentWorkspaceExecRole}, &shared)
+		err = k8sClient.Get(ctx, types.NamespacedName{Name: skquadoperator.AgentWorkspaceExecRole}, &shared)
 		Expect(errors.IsNotFound(err)).To(BeTrue())
 	})
 

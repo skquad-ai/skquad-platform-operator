@@ -14,7 +14,7 @@ See the License for the specific language governing permissions and
 limitations under the License.
 */
 
-package controller
+package terminalservice
 
 import (
 	"context"
@@ -28,40 +28,31 @@ import (
 	metav1 "k8s.io/apimachinery/pkg/apis/meta/v1"
 	"k8s.io/apimachinery/pkg/types"
 	"k8s.io/apimachinery/pkg/util/intstr"
+	"k8s.io/utils/ptr"
 	"sigs.k8s.io/controller-runtime/pkg/controller/controllerutil"
 
 	platformv1alpha1 "github.com/skquad-ai/skquad-platform-operator/api/v1alpha1"
+	"github.com/skquad-ai/skquad-platform-operator/internal/component"
 	"github.com/skquad-ai/skquad-platform-operator/internal/platform"
 )
 
-const terminalServicePort = 8091
-const stepCAPort = 9000
 const stepCAProvisioner = "terminal-service"
 
-func stepCAURL(p *platformv1alpha1.SkquadPlatform) string {
-	return fmt.Sprintf("https://%s.%s.svc.cluster.local:%d", platform.StepCAName(p), platform.TerminalNamespaceName(p), stepCAPort)
-}
-
-func terminalServiceURL(p *platformv1alpha1.SkquadPlatform) string {
-	return fmt.Sprintf("http://%s.%s.svc.cluster.local:%d",
-		platform.TerminalServiceName(p), platform.TerminalNamespaceName(p), terminalServicePort)
-}
-
-func (r *SkquadPlatformReconciler) reconcileTerminalService(
+func (r reconciler) reconcileTerminalService(
 	ctx context.Context, p *platformv1alpha1.SkquadPlatform,
 ) (bool, error) {
 	ns := platform.TerminalNamespaceName(p)
-	if err := r.ensureQuarantineNamespace(ctx, p, ns, platform.ComponentTerminalService); err != nil {
+	if err := component.EnsureQuarantineNamespace(ctx, r.Runtime, p, ns, platform.ComponentTerminalService); err != nil {
 		return false, err
 	}
-	if err := r.ensureInternalToken(ctx, p, platform.TerminalTokenSecretName(p), platform.ComponentTerminalService, ns); err != nil {
+	if err := component.EnsureInternalToken(ctx, r.Runtime, p, platform.TerminalTokenSecretName(p), platform.ComponentTerminalService, ns); err != nil {
 		return false, err
 	}
 	if err := r.ensureStepCAPasswords(ctx, p); err != nil {
 		return false, err
 	}
 	if recordingEnabled(p) {
-		if err := r.ensureSecretOnce(ctx, p, platform.TerminalRecordingSecretName(p), ns, platform.ComponentTerminalService, false,
+		if err := component.EnsureSecretOnce(ctx, r.Runtime, p, platform.TerminalRecordingSecretName(p), ns, platform.ComponentTerminalService, false,
 			func() (map[string]string, error) {
 				return map[string]string{"access-key": "", "secret-key": ""}, nil
 			}); err != nil {
@@ -80,7 +71,7 @@ func (r *SkquadPlatformReconciler) reconcileTerminalService(
 	if err := r.ensureTerminalService(ctx, p); err != nil {
 		return false, err
 	}
-	if err := r.ensureApiServerStatusRole(ctx, p, ns, platform.TerminalServiceName(p)); err != nil {
+	if err := component.EnsureApiServerStatusRole(ctx, r.Runtime, p, ns, platform.TerminalServiceName(p)); err != nil {
 		return false, err
 	}
 	caReady, err := r.ensureStepCADeployment(ctx, p)
@@ -94,16 +85,16 @@ func (r *SkquadPlatformReconciler) reconcileTerminalService(
 	return caReady && terminalReady, nil
 }
 
-func (r *SkquadPlatformReconciler) ensureStepCAPasswords(
+func (r reconciler) ensureStepCAPasswords(
 	ctx context.Context, p *platformv1alpha1.SkquadPlatform,
 ) error {
-	return r.ensureSecretOnce(ctx, p, platform.StepCAPasswordsName(p), platform.TerminalNamespaceName(p), platform.ComponentSSHCA, false,
+	return component.EnsureSecretOnce(ctx, r.Runtime, p, platform.StepCAPasswordsName(p), platform.TerminalNamespaceName(p), platform.ComponentSSHCA, false,
 		func() (map[string]string, error) {
-			ca, err := randomPassword()
+			ca, err := component.RandomPassword()
 			if err != nil {
 				return nil, err
 			}
-			provisioner, err := randomPassword()
+			provisioner, err := component.RandomPassword()
 			if err != nil {
 				return nil, err
 			}
@@ -114,7 +105,7 @@ func (r *SkquadPlatformReconciler) ensureStepCAPasswords(
 		})
 }
 
-func (r *SkquadPlatformReconciler) ensureStepCAData(
+func (r reconciler) ensureStepCAData(
 	ctx context.Context, p *platformv1alpha1.SkquadPlatform,
 ) error {
 	pvc := &corev1.PersistentVolumeClaim{
@@ -137,7 +128,7 @@ func (r *SkquadPlatformReconciler) ensureStepCAData(
 	return nil
 }
 
-func (r *SkquadPlatformReconciler) ensureTerminalPolicies(
+func (r reconciler) ensureTerminalPolicies(
 	ctx context.Context, p *platformv1alpha1.SkquadPlatform,
 ) error {
 	ns := platform.TerminalNamespaceName(p)
@@ -174,7 +165,7 @@ func (r *SkquadPlatformReconciler) ensureTerminalPolicies(
 				},
 			}},
 			Ports: []networkingv1.NetworkPolicyPort{
-				{Protocol: ptrTo(corev1.ProtocolTCP), Port: ptrTo(intstr.FromInt32(terminalServicePort))},
+				{Protocol: ptr.To(corev1.ProtocolTCP), Port: ptr.To(intstr.FromInt32(platform.TerminalServicePort))},
 			},
 		}}
 		return nil
@@ -190,7 +181,7 @@ func (r *SkquadPlatformReconciler) ensureTerminalPolicies(
 				},
 			}},
 			Ports: []networkingv1.NetworkPolicyPort{
-				{Protocol: ptrTo(corev1.ProtocolTCP), Port: ptrTo(intstr.FromInt32(stepCAPort))},
+				{Protocol: ptr.To(corev1.ProtocolTCP), Port: ptr.To(intstr.FromInt32(platform.StepCAPort))},
 			},
 		},
 		{
@@ -203,8 +194,8 @@ func (r *SkquadPlatformReconciler) ensureTerminalPolicies(
 				},
 			}},
 			Ports: []networkingv1.NetworkPolicyPort{
-				{Protocol: ptrTo(corev1.ProtocolUDP), Port: ptrTo(intstr.FromInt32(53))},
-				{Protocol: ptrTo(corev1.ProtocolTCP), Port: ptrTo(intstr.FromInt32(53))},
+				{Protocol: ptr.To(corev1.ProtocolUDP), Port: ptr.To(intstr.FromInt32(53))},
+				{Protocol: ptr.To(corev1.ProtocolTCP), Port: ptr.To(intstr.FromInt32(53))},
 			},
 		},
 	}
@@ -220,7 +211,7 @@ func (r *SkquadPlatformReconciler) ensureTerminalPolicies(
 				},
 			}},
 			Ports: []networkingv1.NetworkPolicyPort{
-				{Protocol: ptrTo(corev1.ProtocolTCP), Port: ptrTo(intstr.FromInt32(recordingPort))},
+				{Protocol: ptr.To(corev1.ProtocolTCP), Port: ptr.To(intstr.FromInt32(recordingPort))},
 			},
 		})
 	}
@@ -234,7 +225,7 @@ func (r *SkquadPlatformReconciler) ensureTerminalPolicies(
 		egressRules = append(egressRules, networkingv1.NetworkPolicyEgressRule{
 			To: peers,
 			Ports: []networkingv1.NetworkPolicyPort{
-				{Protocol: ptrTo(corev1.ProtocolTCP), Port: ptrTo(intstr.FromInt32(22))},
+				{Protocol: ptr.To(corev1.ProtocolTCP), Port: ptr.To(intstr.FromInt32(22))},
 			},
 		})
 	}
@@ -265,7 +256,7 @@ func (r *SkquadPlatformReconciler) ensureTerminalPolicies(
 				},
 			}},
 			Ports: []networkingv1.NetworkPolicyPort{
-				{Protocol: ptrTo(corev1.ProtocolTCP), Port: ptrTo(intstr.FromInt32(stepCAPort))},
+				{Protocol: ptr.To(corev1.ProtocolTCP), Port: ptr.To(intstr.FromInt32(platform.StepCAPort))},
 			},
 		}}
 		return nil
@@ -284,7 +275,7 @@ func recordingNamespace(p *platformv1alpha1.SkquadPlatform) string {
 	return "minio"
 }
 
-func (r *SkquadPlatformReconciler) ensureStepCAService(
+func (r reconciler) ensureStepCAService(
 	ctx context.Context, p *platformv1alpha1.SkquadPlatform,
 ) error {
 	svc := &corev1.Service{
@@ -296,7 +287,7 @@ func (r *SkquadPlatformReconciler) ensureStepCAService(
 		svc.Spec.Selector = platform.SelectorFor(p, platform.ComponentSSHCA)
 		svc.Spec.Ports = []corev1.ServicePort{{
 			Name:       "https",
-			Port:       stepCAPort,
+			Port:       platform.StepCAPort,
 			TargetPort: intstr.FromString("https"),
 			Protocol:   corev1.ProtocolTCP,
 		}}
@@ -305,7 +296,7 @@ func (r *SkquadPlatformReconciler) ensureStepCAService(
 	return err
 }
 
-func (r *SkquadPlatformReconciler) ensureTerminalService(
+func (r reconciler) ensureTerminalService(
 	ctx context.Context, p *platformv1alpha1.SkquadPlatform,
 ) error {
 	svc := &corev1.Service{
@@ -317,7 +308,7 @@ func (r *SkquadPlatformReconciler) ensureTerminalService(
 		svc.Spec.Selector = platform.SelectorFor(p, platform.ComponentTerminalService)
 		svc.Spec.Ports = []corev1.ServicePort{{
 			Name:       "http",
-			Port:       terminalServicePort,
+			Port:       platform.TerminalServicePort,
 			TargetPort: intstr.FromString("http"),
 			Protocol:   corev1.ProtocolTCP,
 		}}
@@ -350,10 +341,10 @@ step ca init \
   --with-ca-url "https://%s:%d"
 chown -R 1000:1000 /home/step
 echo "CA initialized"
-`, stepCAProvisioner, dns, stepCAPort, dns, stepCAPort)
+`, stepCAProvisioner, dns, platform.StepCAPort, dns, platform.StepCAPort)
 }
 
-func (r *SkquadPlatformReconciler) ensureStepCADeployment(
+func (r reconciler) ensureStepCADeployment(
 	ctx context.Context, p *platformv1alpha1.SkquadPlatform,
 ) (bool, error) {
 	dep := &appsv1.Deployment{
@@ -361,16 +352,16 @@ func (r *SkquadPlatformReconciler) ensureStepCADeployment(
 	}
 	if _, err := controllerutil.CreateOrUpdate(ctx, r.Client, dep, func() error {
 		dep.Labels = platform.LabelsFor(p, platform.ComponentSSHCA)
-		dep.Spec.Replicas = ptrTo(int32(1))
-		dep.Spec.RevisionHistoryLimit = ptrTo(int32(3))
+		dep.Spec.Replicas = ptr.To(int32(1))
+		dep.Spec.RevisionHistoryLimit = ptr.To(int32(3))
 		dep.Spec.Strategy = appsv1.DeploymentStrategy{Type: appsv1.RecreateDeploymentStrategyType}
 		dep.Spec.Selector = &metav1.LabelSelector{MatchLabels: platform.SelectorFor(p, platform.ComponentSSHCA)}
 		dep.Spec.Template.Labels = platform.LabelsFor(p, platform.ComponentSSHCA)
 		dep.Spec.Template.Spec.SecurityContext = &corev1.PodSecurityContext{
-			RunAsNonRoot:   ptrTo(true),
-			RunAsUser:      ptrTo(int64(1000)),
-			RunAsGroup:     ptrTo(int64(1000)),
-			FSGroup:        ptrTo(int64(1000)),
+			RunAsNonRoot:   ptr.To(true),
+			RunAsUser:      ptr.To(int64(1000)),
+			RunAsGroup:     ptr.To(int64(1000)),
+			FSGroup:        ptr.To(int64(1000)),
 			SeccompProfile: &corev1.SeccompProfile{Type: corev1.SeccompProfileTypeRuntimeDefault},
 		}
 		dep.Spec.Template.Spec.Volumes = []corev1.Volume{
@@ -379,7 +370,7 @@ func (r *SkquadPlatformReconciler) ensureStepCADeployment(
 			}},
 			{Name: "secrets", VolumeSource: corev1.VolumeSource{Secret: &corev1.SecretVolumeSource{
 				SecretName:  platform.StepCAPasswordsName(p),
-				DefaultMode: ptrTo(int32(0400)),
+				DefaultMode: ptr.To(int32(0400)),
 			}}},
 		}
 		dep.Spec.Template.Spec.InitContainers = []corev1.Container{{
@@ -393,8 +384,8 @@ func (r *SkquadPlatformReconciler) ensureStepCADeployment(
 				{Name: "secrets", MountPath: "/secrets", ReadOnly: true},
 			},
 			SecurityContext: &corev1.SecurityContext{
-				AllowPrivilegeEscalation: ptrTo(false),
-				ReadOnlyRootFilesystem:   ptrTo(true),
+				AllowPrivilegeEscalation: ptr.To(false),
+				ReadOnlyRootFilesystem:   ptr.To(true),
 				Capabilities:             &corev1.Capabilities{Drop: []corev1.Capability{"ALL"}},
 			},
 		}}
@@ -403,18 +394,18 @@ func (r *SkquadPlatformReconciler) ensureStepCADeployment(
 			Image:           platform.StepCAImage,
 			ImagePullPolicy: platform.PullPolicy(platform.StepCAImage),
 			Ports: []corev1.ContainerPort{{
-				Name: "https", ContainerPort: stepCAPort, Protocol: corev1.ProtocolTCP,
+				Name: "https", ContainerPort: platform.StepCAPort, Protocol: corev1.ProtocolTCP,
 			}},
 			ReadinessProbe: &corev1.Probe{
 				ProbeHandler: corev1.ProbeHandler{
-					TCPSocket: &corev1.TCPSocketAction{Port: intstr.FromInt32(stepCAPort)},
+					TCPSocket: &corev1.TCPSocketAction{Port: intstr.FromInt32(platform.StepCAPort)},
 				},
 				InitialDelaySeconds: 3,
 				PeriodSeconds:       5,
 			},
 			LivenessProbe: &corev1.Probe{
 				ProbeHandler: corev1.ProbeHandler{
-					TCPSocket: &corev1.TCPSocketAction{Port: intstr.FromInt32(stepCAPort)},
+					TCPSocket: &corev1.TCPSocketAction{Port: intstr.FromInt32(platform.StepCAPort)},
 				},
 				InitialDelaySeconds: 10,
 				PeriodSeconds:       15,
@@ -423,8 +414,8 @@ func (r *SkquadPlatformReconciler) ensureStepCADeployment(
 				{Name: "step-data", MountPath: "/home/step"},
 			},
 			SecurityContext: &corev1.SecurityContext{
-				AllowPrivilegeEscalation: ptrTo(false),
-				ReadOnlyRootFilesystem:   ptrTo(true),
+				AllowPrivilegeEscalation: ptr.To(false),
+				ReadOnlyRootFilesystem:   ptr.To(true),
 				Capabilities: &corev1.Capabilities{
 					Drop: []corev1.Capability{"ALL"},
 					Add:  []corev1.Capability{"NET_BIND_SERVICE"},
@@ -444,12 +435,12 @@ func (r *SkquadPlatformReconciler) ensureStepCADeployment(
 	}); err != nil {
 		return false, err
 	}
-	return deploymentReadyByKey(ctx, r.Client, types.NamespacedName{
+	return component.DeploymentReadyByKey(ctx, r.Client, types.NamespacedName{
 		Name: platform.StepCAName(p), Namespace: platform.TerminalNamespaceName(p),
 	})
 }
 
-func (r *SkquadPlatformReconciler) ensureTerminalDeployment(
+func (r reconciler) ensureTerminalDeployment(
 	ctx context.Context, p *platformv1alpha1.SkquadPlatform,
 ) (bool, error) {
 	spec := p.Spec.Components.TerminalService
@@ -457,8 +448,8 @@ func (r *SkquadPlatformReconciler) ensureTerminalDeployment(
 
 	env := []corev1.EnvVar{
 		{Name: "SKQUAD_TERMINAL_PORT", Value: "8091"},
-		secretEnv("SKQUAD_TERMINAL_INTERNAL_TOKEN", platform.TerminalTokenSecretName(p), "token"),
-		{Name: "SKQUAD_STEP_CA_URL", Value: stepCAURL(p)},
+		component.SecretEnv("SKQUAD_TERMINAL_INTERNAL_TOKEN", platform.TerminalTokenSecretName(p), "token"),
+		{Name: "SKQUAD_STEP_CA_URL", Value: platform.StepCAURL(p)},
 		{Name: "SKQUAD_STEP_CA_PROVISIONER", Value: stepCAProvisioner},
 		{Name: "SKQUAD_STEP_CA_PROVISIONER_PASSWORD_FILE", Value: "/secrets/step/provisioner-password.txt"},
 	}
@@ -470,8 +461,8 @@ func (r *SkquadPlatformReconciler) ensureTerminalDeployment(
 		env = append(env,
 			corev1.EnvVar{Name: "SKQUAD_RECORDING_S3_ENDPOINT", Value: spec.Recording.Endpoint},
 			corev1.EnvVar{Name: "SKQUAD_RECORDING_S3_BUCKET", Value: bucket},
-			secretEnv("SKQUAD_RECORDING_S3_ACCESS_KEY", platform.TerminalRecordingSecretName(p), "access-key"),
-			secretEnv("SKQUAD_RECORDING_S3_SECRET_KEY", platform.TerminalRecordingSecretName(p), "secret-key"),
+			component.SecretEnv("SKQUAD_RECORDING_S3_ACCESS_KEY", platform.TerminalRecordingSecretName(p), "access-key"),
+			component.SecretEnv("SKQUAD_RECORDING_S3_SECRET_KEY", platform.TerminalRecordingSecretName(p), "secret-key"),
 			corev1.EnvVar{Name: "SKQUAD_RECORDING_S3_FORCE_PATH_STYLE", Value: "true"},
 		)
 	}
@@ -485,16 +476,16 @@ func (r *SkquadPlatformReconciler) ensureTerminalDeployment(
 	}
 	if _, err := controllerutil.CreateOrUpdate(ctx, r.Client, dep, func() error {
 		dep.Labels = platform.LabelsFor(p, platform.ComponentTerminalService)
-		dep.Spec.Replicas = ptrTo(int32(1))
-		dep.Spec.RevisionHistoryLimit = ptrTo(int32(3))
+		dep.Spec.Replicas = ptr.To(int32(1))
+		dep.Spec.RevisionHistoryLimit = ptr.To(int32(3))
 		dep.Spec.Selector = &metav1.LabelSelector{MatchLabels: platform.SelectorFor(p, platform.ComponentTerminalService)}
 		dep.Spec.Template.Labels = platform.LabelsFor(p, platform.ComponentTerminalService)
-		dep.Spec.Template.Spec.EnableServiceLinks = ptrTo(false)
-		dep.Spec.Template.Spec.AutomountServiceAccountToken = ptrTo(false)
+		dep.Spec.Template.Spec.EnableServiceLinks = ptr.To(false)
+		dep.Spec.Template.Spec.AutomountServiceAccountToken = ptr.To(false)
 		dep.Spec.Template.Spec.SecurityContext = &corev1.PodSecurityContext{
-			RunAsNonRoot:   ptrTo(true),
-			RunAsUser:      ptrTo(int64(10001)),
-			RunAsGroup:     ptrTo(int64(10001)),
+			RunAsNonRoot:   ptr.To(true),
+			RunAsUser:      ptr.To(int64(10001)),
+			RunAsGroup:     ptr.To(int64(10001)),
 			SeccompProfile: &corev1.SeccompProfile{Type: corev1.SeccompProfileTypeRuntimeDefault},
 		}
 		dep.Spec.Template.Spec.NodeSelector = spec.NodeSelector
@@ -502,7 +493,7 @@ func (r *SkquadPlatformReconciler) ensureTerminalDeployment(
 		dep.Spec.Template.Spec.Volumes = []corev1.Volume{
 			{Name: "step-provisioner-secret", VolumeSource: corev1.VolumeSource{Secret: &corev1.SecretVolumeSource{
 				SecretName:  platform.StepCAPasswordsName(p),
-				DefaultMode: ptrTo(int32(0400)),
+				DefaultMode: ptr.To(int32(0400)),
 			}}},
 			{Name: "tmp", VolumeSource: corev1.VolumeSource{EmptyDir: &corev1.EmptyDirVolumeSource{}}},
 		}
@@ -511,16 +502,16 @@ func (r *SkquadPlatformReconciler) ensureTerminalDeployment(
 			Image:           image,
 			ImagePullPolicy: platform.PullPolicy(image),
 			Ports: []corev1.ContainerPort{{
-				Name: "http", ContainerPort: terminalServicePort, Protocol: corev1.ProtocolTCP,
+				Name: "http", ContainerPort: platform.TerminalServicePort, Protocol: corev1.ProtocolTCP,
 			}},
 			Env: env,
 			ReadinessProbe: &corev1.Probe{
-				ProbeHandler:        httpProbe("/readyz", "http"),
+				ProbeHandler:        component.HTTPProbe("/readyz", "http"),
 				InitialDelaySeconds: 3,
 				PeriodSeconds:       5,
 			},
 			LivenessProbe: &corev1.Probe{
-				ProbeHandler:        httpProbe("/healthz", "http"),
+				ProbeHandler:        component.HTTPProbe("/healthz", "http"),
 				InitialDelaySeconds: 10,
 				PeriodSeconds:       15,
 			},
@@ -529,9 +520,9 @@ func (r *SkquadPlatformReconciler) ensureTerminalDeployment(
 				{Name: "tmp", MountPath: "/tmp"},
 			},
 			SecurityContext: &corev1.SecurityContext{
-				AllowPrivilegeEscalation: ptrTo(false),
-				ReadOnlyRootFilesystem:   ptrTo(true),
-				RunAsNonRoot:             ptrTo(true),
+				AllowPrivilegeEscalation: ptr.To(false),
+				ReadOnlyRootFilesystem:   ptr.To(true),
+				RunAsNonRoot:             ptr.To(true),
 				Capabilities:             &corev1.Capabilities{Drop: []corev1.Capability{"ALL"}},
 			},
 			Resources: platform.WithMemoryDefaults(spec.Resources, "128Mi", "512Mi"),
@@ -540,16 +531,16 @@ func (r *SkquadPlatformReconciler) ensureTerminalDeployment(
 	}); err != nil {
 		return false, err
 	}
-	return deploymentReadyByKey(ctx, r.Client, types.NamespacedName{
+	return component.DeploymentReadyByKey(ctx, r.Client, types.NamespacedName{
 		Name: platform.TerminalServiceName(p), Namespace: platform.TerminalNamespaceName(p),
 	})
 }
 
-func (r *SkquadPlatformReconciler) removeTerminalService(
+func (r reconciler) removeTerminalService(
 	ctx context.Context, p *platformv1alpha1.SkquadPlatform,
 ) error {
-	if err := r.deleteOwned(ctx, p, platform.TerminalTokenSecretName(p), &corev1.Secret{}); err != nil {
+	if err := component.DeleteOwned(ctx, r.Runtime, p, platform.TerminalTokenSecretName(p), &corev1.Secret{}); err != nil {
 		return err
 	}
-	return r.deleteQuarantineNamespace(ctx, platform.TerminalNamespaceName(p))
+	return component.DeleteQuarantineNamespace(ctx, r.Runtime, platform.TerminalNamespaceName(p))
 }

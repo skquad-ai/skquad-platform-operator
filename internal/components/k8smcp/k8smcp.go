@@ -14,7 +14,7 @@ See the License for the specific language governing permissions and
 limitations under the License.
 */
 
-package controller
+package k8smcp
 
 import (
 	"context"
@@ -26,14 +26,14 @@ import (
 	metav1 "k8s.io/apimachinery/pkg/apis/meta/v1"
 	"k8s.io/apimachinery/pkg/types"
 	"k8s.io/apimachinery/pkg/util/intstr"
+	"k8s.io/utils/ptr"
 	"sigs.k8s.io/controller-runtime/pkg/client"
 	"sigs.k8s.io/controller-runtime/pkg/controller/controllerutil"
 
 	platformv1alpha1 "github.com/skquad-ai/skquad-platform-operator/api/v1alpha1"
+	"github.com/skquad-ai/skquad-platform-operator/internal/component"
 	"github.com/skquad-ai/skquad-platform-operator/internal/platform"
 )
-
-const k8sMcpPort = 8081
 
 func k8sMcpArgoNamespace(p *platformv1alpha1.SkquadPlatform) string {
 	if ns := p.Spec.Components.K8sMcp.ArgoCDNamespace; ns != "" {
@@ -42,15 +42,15 @@ func k8sMcpArgoNamespace(p *platformv1alpha1.SkquadPlatform) string {
 	return "argocd"
 }
 
-func (r *SkquadPlatformReconciler) reconcileK8sMcp(
+func (r reconciler) reconcileK8sMcp(
 	ctx context.Context, p *platformv1alpha1.SkquadPlatform,
 ) (bool, error) {
 	if err := r.ensureK8sMcpServiceAccount(ctx, p); err != nil {
 		return false, err
 	}
-	if err := r.ensureSecretOnce(ctx, p, platform.K8sMcpAuthSecretName(p), p.Namespace, platform.ComponentK8sMcp, true,
+	if err := component.EnsureSecretOnce(ctx, r.Runtime, p, platform.K8sMcpAuthSecretName(p), p.Namespace, platform.ComponentK8sMcp, true,
 		func() (map[string]string, error) {
-			token, err := randomPassword()
+			token, err := component.RandomPassword()
 			if err != nil {
 				return nil, err
 			}
@@ -70,7 +70,7 @@ func (r *SkquadPlatformReconciler) reconcileK8sMcp(
 	return r.ensureK8sMcpDeployment(ctx, p)
 }
 
-func (r *SkquadPlatformReconciler) ensureK8sMcpServiceAccount(
+func (r reconciler) ensureK8sMcpServiceAccount(
 	ctx context.Context, p *platformv1alpha1.SkquadPlatform,
 ) error {
 	sa := &corev1.ServiceAccount{
@@ -78,13 +78,13 @@ func (r *SkquadPlatformReconciler) ensureK8sMcpServiceAccount(
 	}
 	_, err := controllerutil.CreateOrUpdate(ctx, r.Client, sa, func() error {
 		sa.Labels = platform.LabelsFor(p, platform.ComponentK8sMcp)
-		sa.AutomountServiceAccountToken = ptrTo(true)
+		sa.AutomountServiceAccountToken = ptr.To(true)
 		return controllerutil.SetControllerReference(p, sa, r.Scheme)
 	})
 	return err
 }
 
-func k8sMcpReaderRules() []rbacv1.PolicyRule {
+func ReaderRules() []rbacv1.PolicyRule {
 	return []rbacv1.PolicyRule{
 		{APIGroups: []string{""}, Resources: []string{"pods"}, Verbs: []string{"get", "list"}},
 		{APIGroups: []string{""}, Resources: []string{"pods/log"}, Verbs: []string{"get"}},
@@ -93,14 +93,14 @@ func k8sMcpReaderRules() []rbacv1.PolicyRule {
 	}
 }
 
-func k8sMcpArgoRules(apps []string) []rbacv1.PolicyRule {
+func ArgoRules(apps []string) []rbacv1.PolicyRule {
 	return []rbacv1.PolicyRule{
 		{APIGroups: []string{"argoproj.io"}, Resources: []string{"applications"}, Verbs: []string{"get", "list"}},
 		{APIGroups: []string{"argoproj.io"}, Resources: []string{"applications"}, ResourceNames: apps, Verbs: []string{"patch"}},
 	}
 }
 
-func (r *SkquadPlatformReconciler) ensureK8sMcpReaders(
+func (r reconciler) ensureK8sMcpReaders(
 	ctx context.Context, p *platformv1alpha1.SkquadPlatform,
 ) error {
 	scoped := map[string]bool{}
@@ -112,7 +112,7 @@ func (r *SkquadPlatformReconciler) ensureK8sMcpReaders(
 		role := &rbacv1.Role{ObjectMeta: metav1.ObjectMeta{Name: platform.K8sMcpReaderName(p), Namespace: ns}}
 		if _, err := controllerutil.CreateOrUpdate(ctx, r.Client, role, func() error {
 			role.Labels = platform.LabelsFor(p, platform.ComponentK8sMcp)
-			role.Rules = k8sMcpReaderRules()
+			role.Rules = ReaderRules()
 			return nil
 		}); err != nil {
 			return err
@@ -139,7 +139,7 @@ func (r *SkquadPlatformReconciler) ensureK8sMcpReaders(
 	return r.cleanStaleK8sMcpRBAC(ctx, p, platform.K8sMcpReaderName(p), func(ns string) bool { return scoped[ns] })
 }
 
-func (r *SkquadPlatformReconciler) ensureK8sMcpArgoRole(
+func (r reconciler) ensureK8sMcpArgoRole(
 	ctx context.Context, p *platformv1alpha1.SkquadPlatform,
 ) error {
 	apps := p.Spec.Components.K8sMcp.ArgoCDApps
@@ -149,7 +149,7 @@ func (r *SkquadPlatformReconciler) ensureK8sMcpArgoRole(
 		role := &rbacv1.Role{ObjectMeta: metav1.ObjectMeta{Name: platform.K8sMcpArgoRoleName(p), Namespace: argoNS}}
 		if _, err := controllerutil.CreateOrUpdate(ctx, r.Client, role, func() error {
 			role.Labels = platform.LabelsFor(p, platform.ComponentK8sMcp)
-			role.Rules = k8sMcpArgoRules(apps)
+			role.Rules = ArgoRules(apps)
 			return nil
 		}); err != nil {
 			return err
@@ -178,7 +178,7 @@ func (r *SkquadPlatformReconciler) ensureK8sMcpArgoRole(
 	})
 }
 
-func (r *SkquadPlatformReconciler) cleanStaleK8sMcpRBAC(
+func (r reconciler) cleanStaleK8sMcpRBAC(
 	ctx context.Context, p *platformv1alpha1.SkquadPlatform, name string, keep func(namespace string) bool,
 ) error {
 	selector := client.MatchingLabels(platform.SelectorFor(p, platform.ComponentK8sMcp))
@@ -213,7 +213,7 @@ func (r *SkquadPlatformReconciler) cleanStaleK8sMcpRBAC(
 	return nil
 }
 
-func (r *SkquadPlatformReconciler) ensureK8sMcpService(
+func (r reconciler) ensureK8sMcpService(
 	ctx context.Context, p *platformv1alpha1.SkquadPlatform,
 ) error {
 	svc := &corev1.Service{
@@ -225,7 +225,7 @@ func (r *SkquadPlatformReconciler) ensureK8sMcpService(
 		svc.Spec.Selector = platform.SelectorFor(p, platform.ComponentK8sMcp)
 		svc.Spec.Ports = []corev1.ServicePort{{
 			Name:       "http",
-			Port:       k8sMcpPort,
+			Port:       platform.K8sMcpPort,
 			TargetPort: intstr.FromString("http"),
 			Protocol:   corev1.ProtocolTCP,
 		}}
@@ -234,7 +234,7 @@ func (r *SkquadPlatformReconciler) ensureK8sMcpService(
 	return err
 }
 
-func (r *SkquadPlatformReconciler) ensureK8sMcpDeployment(
+func (r reconciler) ensureK8sMcpDeployment(
 	ctx context.Context, p *platformv1alpha1.SkquadPlatform,
 ) (bool, error) {
 	spec := p.Spec.Components.K8sMcp
@@ -245,17 +245,17 @@ func (r *SkquadPlatformReconciler) ensureK8sMcpDeployment(
 	}
 	if _, err := controllerutil.CreateOrUpdate(ctx, r.Client, dep, func() error {
 		dep.Labels = platform.LabelsFor(p, platform.ComponentK8sMcp)
-		dep.Spec.Replicas = ptrTo(int32(1))
-		dep.Spec.RevisionHistoryLimit = ptrTo(int32(3))
+		dep.Spec.Replicas = ptr.To(int32(1))
+		dep.Spec.RevisionHistoryLimit = ptr.To(int32(3))
 		dep.Spec.Selector = &metav1.LabelSelector{MatchLabels: platform.SelectorFor(p, platform.ComponentK8sMcp)}
 		dep.Spec.Template.Labels = platform.LabelsFor(p, platform.ComponentK8sMcp)
 		dep.Spec.Template.Spec.ServiceAccountName = platform.K8sMcpName(p)
-		dep.Spec.Template.Spec.AutomountServiceAccountToken = ptrTo(true)
-		dep.Spec.Template.Spec.EnableServiceLinks = ptrTo(false)
+		dep.Spec.Template.Spec.AutomountServiceAccountToken = ptr.To(true)
+		dep.Spec.Template.Spec.EnableServiceLinks = ptr.To(false)
 		dep.Spec.Template.Spec.SecurityContext = &corev1.PodSecurityContext{
-			RunAsNonRoot:   ptrTo(true),
-			RunAsUser:      ptrTo(int64(65532)),
-			RunAsGroup:     ptrTo(int64(65532)),
+			RunAsNonRoot:   ptr.To(true),
+			RunAsUser:      ptr.To(int64(65532)),
+			RunAsGroup:     ptr.To(int64(65532)),
 			SeccompProfile: &corev1.SeccompProfile{Type: corev1.SeccompProfileTypeRuntimeDefault},
 		}
 		dep.Spec.Template.Spec.NodeSelector = spec.NodeSelector
@@ -272,7 +272,7 @@ func (r *SkquadPlatformReconciler) ensureK8sMcpDeployment(
 			Image:           image,
 			ImagePullPolicy: platform.PullPolicy(image),
 			Ports: []corev1.ContainerPort{{
-				Name: "http", ContainerPort: k8sMcpPort, Protocol: corev1.ProtocolTCP,
+				Name: "http", ContainerPort: platform.K8sMcpPort, Protocol: corev1.ProtocolTCP,
 			}},
 			Env: []corev1.EnvVar{
 				{Name: "K8SMCP_ADDR", Value: ":8081"},
@@ -287,18 +287,18 @@ func (r *SkquadPlatformReconciler) ensureK8sMcpDeployment(
 				{Name: "tmp", MountPath: "/tmp"},
 			},
 			SecurityContext: &corev1.SecurityContext{
-				AllowPrivilegeEscalation: ptrTo(false),
-				ReadOnlyRootFilesystem:   ptrTo(true),
-				RunAsNonRoot:             ptrTo(true),
+				AllowPrivilegeEscalation: ptr.To(false),
+				ReadOnlyRootFilesystem:   ptr.To(true),
+				RunAsNonRoot:             ptr.To(true),
 				Capabilities:             &corev1.Capabilities{Drop: []corev1.Capability{"ALL"}},
 			},
 			ReadinessProbe: &corev1.Probe{
-				ProbeHandler:        httpProbe("/healthz", "http"),
+				ProbeHandler:        component.HTTPProbe("/healthz", "http"),
 				InitialDelaySeconds: 3,
 				PeriodSeconds:       10,
 			},
 			LivenessProbe: &corev1.Probe{
-				ProbeHandler:        httpProbe("/healthz", "http"),
+				ProbeHandler:        component.HTTPProbe("/healthz", "http"),
 				InitialDelaySeconds: 5,
 				PeriodSeconds:       15,
 			},
@@ -308,19 +308,19 @@ func (r *SkquadPlatformReconciler) ensureK8sMcpDeployment(
 	}); err != nil {
 		return false, err
 	}
-	return deploymentReadyByKey(ctx, r.Client, types.NamespacedName{
+	return component.DeploymentReadyByKey(ctx, r.Client, types.NamespacedName{
 		Name: platform.K8sMcpName(p), Namespace: p.Namespace,
 	})
 }
 
-func (r *SkquadPlatformReconciler) removeK8sMcp(
+func (r reconciler) removeK8sMcp(
 	ctx context.Context, p *platformv1alpha1.SkquadPlatform,
 ) error {
-	if err := r.deleteOwned(ctx, p, platform.K8sMcpName(p),
+	if err := component.DeleteOwned(ctx, r.Runtime, p, platform.K8sMcpName(p),
 		&appsv1.Deployment{}, &corev1.Service{}, &corev1.ServiceAccount{}); err != nil {
 		return err
 	}
-	if err := r.deleteOwned(ctx, p, platform.K8sMcpAuthSecretName(p), &corev1.Secret{}); err != nil {
+	if err := component.DeleteOwned(ctx, r.Runtime, p, platform.K8sMcpAuthSecretName(p), &corev1.Secret{}); err != nil {
 		return err
 	}
 	never := func(string) bool { return false }

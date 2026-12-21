@@ -27,9 +27,11 @@ import (
 	apierrors "k8s.io/apimachinery/pkg/api/errors"
 	metav1 "k8s.io/apimachinery/pkg/apis/meta/v1"
 	"k8s.io/apimachinery/pkg/types"
+	"k8s.io/utils/ptr"
 	"sigs.k8s.io/controller-runtime/pkg/client"
 
 	platformv1alpha1 "github.com/skquad-ai/skquad-platform-operator/api/v1alpha1"
+	"github.com/skquad-ai/skquad-platform-operator/internal/component"
 )
 
 // A fresh install writes a Deployment and then reads it back to judge
@@ -44,7 +46,7 @@ var _ = Describe("Startup readiness reads", func() {
 	It("reports a Deployment that is not there yet as not ready, without an error", func() {
 		missing := types.NamespacedName{Name: "never-created", Namespace: "default"}
 
-		ready, err := deploymentReadyByKey(ctx, k8sClient, missing)
+		ready, err := component.DeploymentReadyByKey(ctx, k8sClient, missing)
 
 		Expect(err).NotTo(HaveOccurred(), "an absent Deployment is a wait, not a failure")
 		Expect(ready).To(BeFalse())
@@ -108,7 +110,7 @@ var _ = Describe("Startup readiness reads", func() {
 		dep := &appsv1.Deployment{
 			ObjectMeta: metav1.ObjectMeta{Name: "present", Namespace: "default"},
 			Spec: appsv1.DeploymentSpec{
-				Replicas: ptrTo(int32(1)),
+				Replicas: ptr.To(int32(1)),
 				Selector: &metav1.LabelSelector{MatchLabels: map[string]string{"app": "present"}},
 				Template: corev1.PodTemplateSpec{
 					ObjectMeta: metav1.ObjectMeta{Labels: map[string]string{"app": "present"}},
@@ -124,7 +126,7 @@ var _ = Describe("Startup readiness reads", func() {
 
 		key := types.NamespacedName{Name: dep.Name, Namespace: dep.Namespace}
 
-		ready, err := deploymentReadyByKey(ctx, k8sClient, key)
+		ready, err := component.DeploymentReadyByKey(ctx, k8sClient, key)
 		Expect(err).NotTo(HaveOccurred())
 		Expect(ready).To(BeFalse(), "nothing has reported replicas yet")
 
@@ -134,7 +136,7 @@ var _ = Describe("Startup readiness reads", func() {
 		dep.Status.ReadyReplicas = 1
 		Expect(k8sClient.Status().Update(ctx, dep)).To(Succeed())
 
-		ready, err = deploymentReadyByKey(ctx, k8sClient, key)
+		ready, err = component.DeploymentReadyByKey(ctx, k8sClient, key)
 		Expect(err).NotTo(HaveOccurred())
 		Expect(ready).To(BeTrue())
 	})

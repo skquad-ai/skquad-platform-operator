@@ -21,6 +21,8 @@ limitations under the License.
 package platform
 
 import (
+	"fmt"
+
 	platformv1alpha1 "github.com/skquad-ai/skquad-platform-operator/api/v1alpha1"
 )
 
@@ -145,7 +147,7 @@ func HTTPProxyCallersName(p *platformv1alpha1.SkquadPlatform) string {
 }
 
 func HTTPProxyURL(p *platformv1alpha1.SkquadPlatform) string {
-	return "http://" + HTTPProxyName(p) + "." + EgressNamespaceName(p) + ".svc.cluster.local:8888"
+	return fmt.Sprintf("http://%s.%s.svc.cluster.local:%d", HTTPProxyName(p), EgressNamespaceName(p), HTTPProxyPort)
 }
 
 func TerminalServiceName(p *platformv1alpha1.SkquadPlatform) string {

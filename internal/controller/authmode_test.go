@@ -27,6 +27,7 @@ import (
 	"sigs.k8s.io/controller-runtime/pkg/client"
 
 	platformv1alpha1 "github.com/skquad-ai/skquad-platform-operator/api/v1alpha1"
+	"github.com/skquad-ai/skquad-platform-operator/internal/components/apiserver"
 )
 
 func envValue(env []corev1.EnvVar, name string) (string, bool) {
@@ -126,12 +127,9 @@ var _ = Describe("Auth mode", func() {
 	})
 
 	Describe("what the api-server is told", func() {
-		r := func() *SkquadPlatformReconciler {
-			return &SkquadPlatformReconciler{Client: k8sClient, Scheme: k8sClient.Scheme()}
-		}
 
 		It("renders the issuer and no dev switch in oidc mode", func() {
-			env := r().apiServerEnv(validPlatform("auth-env-oidc"))
+			env := apiserver.Env(validPlatform("auth-env-oidc"))
 
 			mode, ok := envValue(env, "SKQUAD_AUTH_MODE")
 			Expect(ok).To(BeTrue())
@@ -148,7 +146,7 @@ var _ = Describe("Auth mode", func() {
 		It("renders dev mode without any OIDC settings", func() {
 			p := devPlatform("auth-env-dev")
 			p.Spec.DevAuth = &platformv1alpha1.DevAuthSpec{AcknowledgeInsecure: true}
-			env := r().apiServerEnv(p)
+			env := apiserver.Env(p)
 
 			mode, _ := envValue(env, "SKQUAD_AUTH_MODE")
 			Expect(mode).To(Equal("dev"))
@@ -163,18 +161,18 @@ var _ = Describe("Auth mode", func() {
 			p := devPlatform("auth-env-dev")
 			p.Spec.DevAuth = &platformv1alpha1.DevAuthSpec{AcknowledgeInsecure: true}
 
-			_, ok := envValue(r().apiServerEnv(p), "SKQUAD_DEV_AUTH_ALLOW_REMOTE")
+			_, ok := envValue(apiserver.Env(p), "SKQUAD_DEV_AUTH_ALLOW_REMOTE")
 			Expect(ok).To(BeFalse(), "absent means loopback only, which is the safer default")
 
 			p.Spec.DevAuth.AllowRemote = true
-			value, ok := envValue(r().apiServerEnv(p), "SKQUAD_DEV_AUTH_ALLOW_REMOTE")
+			value, ok := envValue(apiserver.Env(p), "SKQUAD_DEV_AUTH_ALLOW_REMOTE")
 			Expect(ok).To(BeTrue())
 			Expect(value).To(Equal("true"))
 		})
 
 		It("renders the audience and allow list in token mode", func() {
 			p := tokenPlatform("auth-env-token")
-			env := r().apiServerEnv(p)
+			env := apiserver.Env(p)
 
 			mode, _ := envValue(env, "SKQUAD_AUTH_MODE")
 			Expect(mode).To(Equal("token"))
@@ -199,7 +197,7 @@ var _ = Describe("Auth mode", func() {
 				Audience:         "my-console",
 				AdditionalAdmins: []string{"system:serviceaccount:ops:oncall"},
 			}
-			env := r().apiServerEnv(p)
+			env := apiserver.Env(p)
 
 			audience, _ := envValue(env, "SKQUAD_TOKEN_AUTH_AUDIENCE")
 			Expect(audience).To(Equal("my-console"))
@@ -209,7 +207,7 @@ var _ = Describe("Auth mode", func() {
 		})
 
 		It("renders no token settings in oidc mode", func() {
-			env := r().apiServerEnv(validPlatform("auth-env-oidc"))
+			env := apiserver.Env(validPlatform("auth-env-oidc"))
 			_, ok := envValue(env, "SKQUAD_TOKEN_AUTH_AUDIENCE")
 			Expect(ok).To(BeFalse())
 			_, ok = envValue(env, "SKQUAD_TOKEN_AUTH_ADMINS")
@@ -222,7 +220,7 @@ var _ = Describe("Auth mode", func() {
 				AcknowledgeInsecure: true,
 				AllowRemote:         true,
 			}
-			_, ok := envValue(r().apiServerEnv(p), "SKQUAD_DEV_AUTH_ALLOW_REMOTE")
+			_, ok := envValue(apiserver.Env(p), "SKQUAD_DEV_AUTH_ALLOW_REMOTE")
 			Expect(ok).To(BeFalse())
 		})
 	})

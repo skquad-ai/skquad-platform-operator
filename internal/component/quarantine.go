@@ -14,7 +14,7 @@ See the License for the specific language governing permissions and
 limitations under the License.
 */
 
-package controller
+package component
 
 import (
 	"context"
@@ -35,11 +35,11 @@ import (
 const managedByLabel = "app.kubernetes.io/managed-by"
 const managedByValue = "skquad-platform-operator"
 
-func (r *SkquadPlatformReconciler) ensureQuarantineNamespace(
-	ctx context.Context, p *platformv1alpha1.SkquadPlatform, name, component string,
+func EnsureQuarantineNamespace(
+	ctx context.Context, rt Runtime, p *platformv1alpha1.SkquadPlatform, name, component string,
 ) error {
 	ns := &corev1.Namespace{ObjectMeta: metav1.ObjectMeta{Name: name}}
-	_, err := controllerutil.CreateOrUpdate(ctx, r.Client, ns, func() error {
+	_, err := controllerutil.CreateOrUpdate(ctx, rt.Client, ns, func() error {
 		if ns.ResourceVersion != "" && ns.Labels[managedByLabel] != managedByValue {
 			return fmt.Errorf("namespace %s exists but does not belong to this operator; remove it or rename the platform", name)
 		}
@@ -57,25 +57,25 @@ func (r *SkquadPlatformReconciler) ensureQuarantineNamespace(
 	return err
 }
 
-func (r *SkquadPlatformReconciler) deleteQuarantineNamespace(ctx context.Context, name string) error {
+func DeleteQuarantineNamespace(ctx context.Context, rt Runtime, name string) error {
 	var ns corev1.Namespace
-	if err := r.Get(ctx, types.NamespacedName{Name: name}, &ns); err != nil {
+	if err := rt.Get(ctx, types.NamespacedName{Name: name}, &ns); err != nil {
 		return client.IgnoreNotFound(err)
 	}
 	if ns.Labels[managedByLabel] != managedByValue {
 		return nil
 	}
-	return client.IgnoreNotFound(r.Delete(ctx, &ns))
+	return client.IgnoreNotFound(rt.Delete(ctx, &ns))
 }
 
-func (r *SkquadPlatformReconciler) ensureInternalToken(
-	ctx context.Context, p *platformv1alpha1.SkquadPlatform, name, component, mirrorNamespace string,
+func EnsureInternalToken(
+	ctx context.Context, rt Runtime, p *platformv1alpha1.SkquadPlatform, name, component, mirrorNamespace string,
 ) error {
 	key := types.NamespacedName{Name: name, Namespace: p.Namespace}
 	var home corev1.Secret
-	err := r.Get(ctx, key, &home)
+	err := rt.Get(ctx, key, &home)
 	if apierrors.IsNotFound(err) {
-		token, gerr := randomPassword()
+		token, gerr := RandomPassword()
 		if gerr != nil {
 			return gerr
 		}
@@ -88,13 +88,13 @@ func (r *SkquadPlatformReconciler) ensureInternalToken(
 			Type:       corev1.SecretTypeOpaque,
 			StringData: map[string]string{"token": token},
 		}
-		if cerr := controllerutil.SetControllerReference(p, &home, r.Scheme); cerr != nil {
+		if cerr := controllerutil.SetControllerReference(p, &home, rt.Scheme); cerr != nil {
 			return cerr
 		}
-		if cerr := r.Create(ctx, &home); cerr != nil {
+		if cerr := rt.Create(ctx, &home); cerr != nil {
 			return cerr
 		}
-		if gerr := r.Get(ctx, key, &home); gerr != nil {
+		if gerr := rt.Get(ctx, key, &home); gerr != nil {
 			return gerr
 		}
 	} else if err != nil {
@@ -106,7 +106,7 @@ func (r *SkquadPlatformReconciler) ensureInternalToken(
 	}
 	mirrorKey := types.NamespacedName{Name: name, Namespace: mirrorNamespace}
 	var mirror corev1.Secret
-	err = r.Get(ctx, mirrorKey, &mirror)
+	err = rt.Get(ctx, mirrorKey, &mirror)
 	if err == nil {
 		return nil
 	}
@@ -122,17 +122,17 @@ func (r *SkquadPlatformReconciler) ensureInternalToken(
 		Type: corev1.SecretTypeOpaque,
 		Data: map[string][]byte{"token": home.Data["token"]},
 	}
-	return r.Create(ctx, &mirror)
+	return rt.Create(ctx, &mirror)
 }
 
-func (r *SkquadPlatformReconciler) ensureSecretOnce(
-	ctx context.Context, p *platformv1alpha1.SkquadPlatform,
+func EnsureSecretOnce(
+	ctx context.Context, rt Runtime, p *platformv1alpha1.SkquadPlatform,
 	name, namespace, component string, owned bool,
 	data func() (map[string]string, error),
 ) error {
 	key := types.NamespacedName{Name: name, Namespace: namespace}
 	var existing corev1.Secret
-	err := r.Get(ctx, key, &existing)
+	err := rt.Get(ctx, key, &existing)
 	if err == nil {
 		return nil
 	}
@@ -153,14 +153,14 @@ func (r *SkquadPlatformReconciler) ensureSecretOnce(
 		StringData: stringData,
 	}
 	if owned {
-		if err := controllerutil.SetControllerReference(p, secret, r.Scheme); err != nil {
+		if err := controllerutil.SetControllerReference(p, secret, rt.Scheme); err != nil {
 			return err
 		}
 	}
-	return r.Create(ctx, secret)
+	return rt.Create(ctx, secret)
 }
 
-func apiServerStatusRules(deploymentName string) []rbacv1.PolicyRule {
+func ApiServerStatusRules(deploymentName string) []rbacv1.PolicyRule {
 	return []rbacv1.PolicyRule{
 		{
 			APIGroups:     []string{"apps"},
@@ -176,21 +176,21 @@ func apiServerStatusRules(deploymentName string) []rbacv1.PolicyRule {
 	}
 }
 
-func (r *SkquadPlatformReconciler) ensureApiServerStatusRole(
-	ctx context.Context, p *platformv1alpha1.SkquadPlatform, namespace, deploymentName string,
+func EnsureApiServerStatusRole(
+	ctx context.Context, rt Runtime, p *platformv1alpha1.SkquadPlatform, namespace, deploymentName string,
 ) error {
 	name := platform.ApiServerName(p) + "-status"
 	role := &rbacv1.Role{ObjectMeta: metav1.ObjectMeta{Name: name, Namespace: namespace}}
-	if _, err := controllerutil.CreateOrUpdate(ctx, r.Client, role, func() error {
+	if _, err := controllerutil.CreateOrUpdate(ctx, rt.Client, role, func() error {
 		role.Labels = platform.LabelsFor(p, platform.ComponentApiServer)
-		role.Rules = apiServerStatusRules(deploymentName)
+		role.Rules = ApiServerStatusRules(deploymentName)
 		return nil
 	}); err != nil {
 		return err
 	}
 
 	binding := &rbacv1.RoleBinding{ObjectMeta: metav1.ObjectMeta{Name: name, Namespace: namespace}}
-	_, err := controllerutil.CreateOrUpdate(ctx, r.Client, binding, func() error {
+	_, err := controllerutil.CreateOrUpdate(ctx, rt.Client, binding, func() error {
 		binding.Labels = platform.LabelsFor(p, platform.ComponentApiServer)
 		binding.RoleRef = rbacv1.RoleRef{
 			APIGroup: "rbac.authorization.k8s.io",
@@ -205,4 +205,22 @@ func (r *SkquadPlatformReconciler) ensureApiServerStatusRole(
 		return nil
 	})
 	return err
+}
+
+// BrowserWorkloadRules is what browser workloads may do inside their
+// quarantine namespace: granted to the browser service and delegated by the
+// skquad operator, so both must agree on it.
+func BrowserWorkloadRules() []rbacv1.PolicyRule {
+	return []rbacv1.PolicyRule{
+		{
+			APIGroups: []string{""},
+			Resources: []string{"services"},
+			Verbs:     []string{"get", "list", "create", "update", "patch", "delete"},
+		},
+		{
+			APIGroups: []string{""},
+			Resources: []string{"pods"},
+			Verbs:     []string{"get", "list"},
+		},
+	}
 }

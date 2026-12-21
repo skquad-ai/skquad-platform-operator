@@ -14,7 +14,7 @@ See the License for the specific language governing permissions and
 limitations under the License.
 */
 
-package controller
+package skquadoperator
 
 import (
 	"context"
@@ -28,14 +28,15 @@ import (
 	"sigs.k8s.io/controller-runtime/pkg/controller/controllerutil"
 
 	platformv1alpha1 "github.com/skquad-ai/skquad-platform-operator/api/v1alpha1"
+	"github.com/skquad-ai/skquad-platform-operator/internal/component"
 	"github.com/skquad-ai/skquad-platform-operator/internal/platform"
 )
 
-const agentWorkspaceExecRole = "skquad-api-agent-workspace-exec"
+const AgentWorkspaceExecRole = "skquad-api-agent-workspace-exec"
 
-const squadQuotaName = "skquad-squad-quota"
+const SquadQuotaName = "skquad-squad-quota"
 
-func (r *SkquadPlatformReconciler) reconcileSkquadOperator(
+func (r reconciler) reconcileSkquadOperator(
 	ctx context.Context, p *platformv1alpha1.SkquadPlatform,
 ) (bool, error) {
 	if err := r.ensureOperatorServiceAccount(ctx, p); err != nil {
@@ -47,13 +48,13 @@ func (r *SkquadPlatformReconciler) reconcileSkquadOperator(
 	return r.ensureOperatorDeployment(ctx, p)
 }
 
-func (r *SkquadPlatformReconciler) ensureOperatorServiceAccount(
+func (r reconciler) ensureOperatorServiceAccount(
 	ctx context.Context, p *platformv1alpha1.SkquadPlatform,
 ) error {
-	return r.ensureServiceAccount(ctx, p, platform.SkquadOperatorName(p), platform.ComponentOperator)
+	return component.EnsureServiceAccount(ctx, r.Runtime, p, platform.SkquadOperatorName(p), platform.ComponentOperator)
 }
 
-func (r *SkquadPlatformReconciler) ensureOperatorRBAC(
+func (r reconciler) ensureOperatorRBAC(
 	ctx context.Context, p *platformv1alpha1.SkquadPlatform,
 ) error {
 	name := platform.SkquadOperatorClusterRoleName(p)
@@ -61,7 +62,7 @@ func (r *SkquadPlatformReconciler) ensureOperatorRBAC(
 	role := &rbacv1.ClusterRole{ObjectMeta: metav1.ObjectMeta{Name: name}}
 	if _, err := controllerutil.CreateOrUpdate(ctx, r.Client, role, func() error {
 		role.Labels = platform.LabelsFor(p, platform.ComponentOperator)
-		role.Rules = skquadOperatorRules(p)
+		role.Rules = Rules(p)
 		return nil
 	}); err != nil {
 		return err
@@ -71,7 +72,7 @@ func (r *SkquadPlatformReconciler) ensureOperatorRBAC(
 	if platform.BrowserServiceEnabled(p) {
 		if _, err := controllerutil.CreateOrUpdate(ctx, r.Client, squadBrowser, func() error {
 			squadBrowser.Labels = platform.LabelsFor(p, platform.ComponentOperator)
-			squadBrowser.Rules = browserWorkloadRules()
+			squadBrowser.Rules = component.BrowserWorkloadRules()
 			return nil
 		}); err != nil {
 			return err
@@ -98,16 +99,16 @@ func (r *SkquadPlatformReconciler) ensureOperatorRBAC(
 		return err
 	}
 
-	workspace := &rbacv1.ClusterRole{ObjectMeta: metav1.ObjectMeta{Name: agentWorkspaceExecRole}}
+	workspace := &rbacv1.ClusterRole{ObjectMeta: metav1.ObjectMeta{Name: AgentWorkspaceExecRole}}
 	_, err := controllerutil.CreateOrUpdate(ctx, r.Client, workspace, func() error {
 		workspace.Labels = platform.LabelsFor(p, platform.ComponentApiServer)
-		workspace.Rules = agentWorkspaceRules()
+		workspace.Rules = AgentWorkspaceRules()
 		return nil
 	})
 	return err
 }
 
-func (r *SkquadPlatformReconciler) ensureOperatorDeployment(
+func (r reconciler) ensureOperatorDeployment(
 	ctx context.Context, p *platformv1alpha1.SkquadPlatform,
 ) (bool, error) {
 	spec := p.Spec.Components.Operator
@@ -117,7 +118,7 @@ func (r *SkquadPlatformReconciler) ensureOperatorDeployment(
 	}
 	_, err := controllerutil.CreateOrUpdate(ctx, r.Client, dep, func() error {
 		dep.Labels = platform.LabelsFor(p, platform.ComponentOperator)
-		dep.Spec.Replicas = replicasOrOne(spec.Replicas)
+		dep.Spec.Replicas = component.ReplicasOrOne(spec.Replicas)
 		dep.Spec.Selector = &metav1.LabelSelector{MatchLabels: platform.SelectorFor(p, platform.ComponentOperator)}
 		dep.Spec.Template.Labels = platform.LabelsFor(p, platform.ComponentOperator)
 		dep.Spec.Template.Spec.ServiceAccountName = platform.SkquadOperatorName(p)
@@ -140,12 +141,12 @@ func (r *SkquadPlatformReconciler) ensureOperatorDeployment(
 			Env:       skquadOperatorEnv(p),
 			Resources: platform.WithMemoryDefaults(spec.Resources, "64Mi", "256Mi"),
 			LivenessProbe: &corev1.Probe{
-				ProbeHandler:        httpProbe("/healthz", "health"),
+				ProbeHandler:        component.HTTPProbe("/healthz", "health"),
 				InitialDelaySeconds: 15,
 				PeriodSeconds:       20,
 			},
 			ReadinessProbe: &corev1.Probe{
-				ProbeHandler:        httpProbe("/readyz", "health"),
+				ProbeHandler:        component.HTTPProbe("/readyz", "health"),
 				InitialDelaySeconds: 5,
 				PeriodSeconds:       10,
 			},
@@ -156,7 +157,7 @@ func (r *SkquadPlatformReconciler) ensureOperatorDeployment(
 		return false, err
 	}
 
-	return deploymentReadyByKey(ctx, r.Client, client.ObjectKeyFromObject(dep))
+	return component.DeploymentReadyByKey(ctx, r.Client, client.ObjectKeyFromObject(dep))
 }
 
 func skquadOperatorEnv(p *platformv1alpha1.SkquadPlatform) []corev1.EnvVar {
@@ -164,7 +165,7 @@ func skquadOperatorEnv(p *platformv1alpha1.SkquadPlatform) []corev1.EnvVar {
 		{Name: "SKQUAD_NAMESPACE", Value: p.Namespace},
 		{Name: "SKQUAD_API_SERVER_SERVICE_ACCOUNT_NAME", Value: platform.ApiServerName(p)},
 		{Name: "SKQUAD_AGENT_IMAGE", Value: platform.ComponentImage(p, platform.RepoAgentRuntime, platformv1alpha1.ComponentSpec{})},
-		{Name: platform.EnvControlPlaneURL, Value: apiServerURL(p)},
+		{Name: platform.EnvControlPlaneURL, Value: platform.ApiServerURL(p)},
 		{Name: "SKQUAD_EMBEDDER_NAMESPACE", Value: p.Namespace},
 	}
 	if platform.BrowserServiceEnabled(p) {
@@ -190,8 +191,8 @@ func httpProxyPodLabelsJSON(p *platformv1alpha1.SkquadPlatform) string {
 	return string(labels)
 }
 
-func skquadOperatorRules(p *platformv1alpha1.SkquadPlatform) []rbacv1.PolicyRule {
-	bindable := []string{agentWorkspaceExecRole}
+func Rules(p *platformv1alpha1.SkquadPlatform) []rbacv1.PolicyRule {
+	bindable := []string{AgentWorkspaceExecRole}
 	if platform.BrowserServiceEnabled(p) {
 		bindable = append(bindable, platform.SquadBrowserClusterRoleName(p))
 	}
@@ -249,7 +250,7 @@ func skquadOperatorRules(p *platformv1alpha1.SkquadPlatform) []rbacv1.PolicyRule
 		{
 			APIGroups:     []string{""},
 			Resources:     []string{"resourcequotas"},
-			ResourceNames: []string{squadQuotaName},
+			ResourceNames: []string{SquadQuotaName},
 			Verbs:         []string{"get", "patch", "update", "delete"},
 		},
 		{
@@ -266,7 +267,7 @@ func skquadOperatorRules(p *platformv1alpha1.SkquadPlatform) []rbacv1.PolicyRule
 	}
 }
 
-func agentWorkspaceRules() []rbacv1.PolicyRule {
+func AgentWorkspaceRules() []rbacv1.PolicyRule {
 	return []rbacv1.PolicyRule{
 		{
 			APIGroups: []string{""},

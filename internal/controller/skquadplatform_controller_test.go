@@ -29,9 +29,12 @@ import (
 	"k8s.io/apimachinery/pkg/api/resource"
 	metav1 "k8s.io/apimachinery/pkg/apis/meta/v1"
 	"k8s.io/apimachinery/pkg/types"
+	"k8s.io/utils/ptr"
 	"sigs.k8s.io/controller-runtime/pkg/reconcile"
 
 	platformv1alpha1 "github.com/skquad-ai/skquad-platform-operator/api/v1alpha1"
+	"github.com/skquad-ai/skquad-platform-operator/internal/components/llmgateway"
+	"github.com/skquad-ai/skquad-platform-operator/internal/platform"
 )
 
 // validPlatform is the smallest spec the CRD accepts. Anything less is
@@ -274,7 +277,7 @@ var _ = Describe("SkquadPlatform Controller", func() {
 			// liveness probe would kill it mid-migration.
 			Expect(gateway.Spec.Template.Spec.Containers[0].StartupProbe).NotTo(BeNil())
 			// It never calls the Kubernetes API.
-			Expect(gateway.Spec.Template.Spec.AutomountServiceAccountToken).To(Equal(ptrTo(false)))
+			Expect(gateway.Spec.Template.Spec.AutomountServiceAccountToken).To(Equal(ptr.To(false)))
 
 			var api appsv1.Deployment
 			Expect(k8sClient.Get(ctx, apiKey, &api)).To(Succeed())
@@ -296,7 +299,7 @@ var _ = Describe("SkquadPlatform Controller", func() {
 			Expect(k8sClient.Get(ctx, types.NamespacedName{
 				Name: resourceName + "-postgres", Namespace: "default",
 			}, &secret)).To(Succeed())
-			Expect(string(secret.Data[litellmURLKey])).To(ContainSubstring("schema=litellm"))
+			Expect(string(secret.Data[platform.LitellmURLKey])).To(ContainSubstring("schema=litellm"))
 			Expect(string(secret.Data["url"])).NotTo(ContainSubstring("schema="))
 		})
 
@@ -312,7 +315,7 @@ var _ = Describe("SkquadPlatform Controller", func() {
 
 			var second corev1.Secret
 			Expect(k8sClient.Get(ctx, gwKey, &second)).To(Succeed())
-			Expect(second.Data[llmGatewayMasterKeyID]).To(Equal(first.Data[llmGatewayMasterKeyID]))
+			Expect(second.Data[platform.LlmGatewayMasterKeyID]).To(Equal(first.Data[platform.LlmGatewayMasterKeyID]))
 		})
 
 		It("issues a master key on a fresh install even though the volume exists", func() {
@@ -344,7 +347,7 @@ var _ = Describe("SkquadPlatform Controller", func() {
 			pgName := types.NamespacedName{Name: resourceName + "-postgres", Namespace: "default"}
 			var pg corev1.Secret
 			Expect(k8sClient.Get(ctx, pgName, &pg)).To(Succeed())
-			delete(pg.Annotations, gatewayKeyIssuedAnnotation)
+			delete(pg.Annotations, llmgateway.KeyIssuedAnnotation)
 			Expect(k8sClient.Update(ctx, &pg)).To(Succeed())
 
 			_, err := reconcileOnce(ctx, key)

@@ -29,8 +29,11 @@ import (
 	"k8s.io/apimachinery/pkg/api/errors"
 	metav1 "k8s.io/apimachinery/pkg/apis/meta/v1"
 	"k8s.io/apimachinery/pkg/types"
+	"k8s.io/utils/ptr"
 
 	platformv1alpha1 "github.com/skquad-ai/skquad-platform-operator/api/v1alpha1"
+	"github.com/skquad-ai/skquad-platform-operator/internal/components/browserservice"
+	"github.com/skquad-ai/skquad-platform-operator/internal/components/skquadoperator"
 	"github.com/skquad-ai/skquad-platform-operator/internal/platform"
 )
 
@@ -128,14 +131,14 @@ var _ = Describe("The quarantined extras", Ordered, func() {
 			var namespace corev1.Namespace
 			Expect(k8sClient.Get(ctx, types.NamespacedName{Name: n}, &namespace)).To(Succeed())
 			Expect(namespace.Labels["pod-security.kubernetes.io/enforce"]).To(Equal("restricted"), n)
-			Expect(namespace.Labels[managedByLabel]).To(Equal(managedByValue), n)
+			Expect(namespace.Labels["app.kubernetes.io/managed-by"]).To(Equal("skquad-platform-operator"), n)
 		}
 	})
 
 	It("lets the browser out only through the proxy", func() {
 		var dep appsv1.Deployment
 		Expect(k8sClient.Get(ctx, at(browserNS, name+"-browser-service"), &dep)).To(Succeed())
-		Expect(dep.Spec.Template.Labels[browserEgressLabel]).To(Equal("proxy"))
+		Expect(dep.Spec.Template.Labels[browserservice.EgressLabel]).To(Equal("proxy"))
 		Expect(*dep.Spec.Template.Spec.AutomountServiceAccountToken).To(BeFalse())
 		proxyURL, ok := envValue(dep.Spec.Template.Spec.Containers[0].Env, "BROWSER_PROXY")
 		Expect(ok).To(BeTrue())
@@ -143,7 +146,7 @@ var _ = Describe("The quarantined extras", Ordered, func() {
 
 		var egress networkingv1.NetworkPolicy
 		Expect(k8sClient.Get(ctx, at(browserNS, name+"-browser-service-egress-via-proxy"), &egress)).To(Succeed())
-		Expect(egress.Spec.PodSelector.MatchLabels[browserEgressLabel]).To(Equal("proxy"))
+		Expect(egress.Spec.PodSelector.MatchLabels[browserservice.EgressLabel]).To(Equal("proxy"))
 
 		var deny networkingv1.NetworkPolicy
 		Expect(k8sClient.Get(ctx, at(browserNS, name+"-browser-service-default-deny"), &deny)).To(Succeed())
@@ -238,7 +241,7 @@ var _ = Describe("The quarantined extras", Ordered, func() {
 				}
 			}
 		}
-		Expect(bindable).To(ConsistOf(agentWorkspaceExecRole, name+"-operator-squad-browser"))
+		Expect(bindable).To(ConsistOf(skquadoperator.AgentWorkspaceExecRole, name+"-operator-squad-browser"))
 	})
 
 	It("scopes k8s-mcp by RBAC pinned to the allowlist", func() {
@@ -280,14 +283,14 @@ var _ = Describe("The quarantined extras", Ordered, func() {
 	It("rejects egress without the drill and k8s-mcp without a scope", func() {
 		bad := validPlatform("q-bad")
 		bad.Namespace = ns
-		bad.Spec.Components.AgentEgress.Enabled = ptrTo(true)
+		bad.Spec.Components.AgentEgress.Enabled = ptr.To(true)
 		err := k8sClient.Create(ctx, bad)
 		Expect(err).To(HaveOccurred())
 		Expect(err.Error()).To(ContainSubstring("spoofDrillPassedOn"))
 
 		bad = validPlatform("q-bad")
 		bad.Namespace = ns
-		bad.Spec.Components.K8sMcp.Enabled = ptrTo(true)
+		bad.Spec.Components.K8sMcp.Enabled = ptr.To(true)
 		err = k8sClient.Create(ctx, bad)
 		Expect(err).To(HaveOccurred())
 		Expect(err.Error()).To(ContainSubstring("scope"))
@@ -301,7 +304,7 @@ var _ = Describe("The quarantined extras", Ordered, func() {
 	It("tears the browser quarantine down when switched off", func() {
 		var stored platformv1alpha1.SkquadPlatform
 		Expect(k8sClient.Get(ctx, key, &stored)).To(Succeed())
-		stored.Spec.Components.BrowserService.Enabled = ptrTo(false)
+		stored.Spec.Components.BrowserService.Enabled = ptr.To(false)
 		Expect(k8sClient.Update(ctx, &stored)).To(Succeed())
 
 		reconcileAgain()

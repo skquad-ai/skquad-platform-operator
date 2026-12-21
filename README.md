@@ -21,8 +21,8 @@ dependency order and keeps it that way. It is the alternative to installing the
 upstream Helm chart by hand.
 
 > [!IMPORTANT]
-> skquad and this operator are pre-1.0. The default install has **no
-> authentication**. Read
+> skquad and this operator are pre-1.0. The default install signs you in with a
+> Kubernetes token and answers only a `kubectl port-forward` -- but read
 > [Security and production use](#security-and-production-use) before deploying
 > anywhere other people or untrusted agents can reach.
 
@@ -53,19 +53,29 @@ it installs, and reconciles squads and agents.
 | --- | --- |
 | **SkquadPlatform** | One skquad install: version, auth mode, database, profile and per-component settings. |
 | **Phase** | A step of the install, applied only when its dependencies are ready. |
-| **Profile** | The component set: `minimal`, `standard` or `complete`. |
+| **Auth mode** | How people sign in: `token` (default, a Kubernetes token), `oidc` (an identity provider) or `dev` (no login). |
+| **Profile** | The component set: `minimal` or `standard`. |
 | **Component override** | `spec.components.<name>.enabled` turns one component on or off, whatever the profile says. |
 
 ## Profiles
 
-| Component | `minimal` | `standard` (default) | `complete` |
-| --- | :---: | :---: | :---: |
-| PostgreSQL, API server, LiteLLM gateway, tool gateway | ✓ | ✓ | ✓ |
-| Web console, embedder | | ✓ | ✓ |
-| Browser service, terminal service, agent egress proxy | | | ✓ |
+There are two profiles. `minimal` is the smallest thing that is still a
+platform: agents work through the API, but there is no console to watch them
+from and no memory search. `standard` adds both.
 
-The scoped Kubernetes MCP server (`k8sMcp`) is off in every profile. Turn it on
-only with an explicit scope.
+| Component | What it does | `minimal` | `standard` (default) |
+| --- | --- | :---: | :---: |
+| PostgreSQL | State and memory store (bundled or external) | ✓ | ✓ |
+| API server | The control plane | ✓ | ✓ |
+| LiteLLM gateway | One door to every LLM provider | ✓ | ✓ |
+| Tool gateway | MCP tools for agents | ✓ | ✓ |
+| Web console | The UI | | ✓ |
+| Embedder | Vector embeddings for memory search (amd64 only) | | ✓ |
+
+No profile turns on the browser service, the terminal service, the agent
+egress proxy or the scoped Kubernetes MCP server: each needs namespaces and
+policies of its own, so each has its own `spec.components.<name>.enabled`
+switch.
 
 ## Getting started
 
@@ -84,8 +94,9 @@ curl -fsSL https://raw.githubusercontent.com/skquad-ai/skquad-platform-operator/
 
 The script installs the operator, the `Squad` and `Agent` CRDs and a platform
 in the `skquad` namespace, then waits for it to be ready. It asks before it
-changes anything. **The default is dev mode: no login, and every caller is a
-platform admin.** Use it on a local cluster only.
+changes anything. The default is **token mode**: you sign in to the console
+with a Kubernetes token, no identity provider needed. Token mode needs skquad
+**0.2.715 or later** (the default, `latest`, is fine).
 
 With an identity provider:
 
@@ -106,12 +117,15 @@ registry and profile.
 kubectl -n skquad port-forward svc/skquad-web 8080:80
 ```
 
-Then visit <http://localhost:8080>.
+Then visit <http://localhost:8080> and sign in with a token:
 
-> [!WARNING]
-> **Known limitation in dev mode:** through this port-forward the console's API
-> calls return "Not Found", because nothing routes `/api/v1` to the API server
-> without an ingress, and the operator creates none.
+```sh
+kubectl -n skquad create token skquad-admin --audience=skquad-console --duration=8h
+```
+
+The install script prints this command, and the sign-in screen shows it too.
+In token mode the console forwards `/api/v1` to the API server itself, so this
+one port-forward is a complete working install -- no ingress needed.
 
 ### Remove it
 
@@ -127,7 +141,8 @@ uninstall script is tracked in
 
 ## Configuration
 
-A platform that signs people in with OIDC:
+The smallest valid platform -- token sign-in and the standard profile are the
+defaults:
 
 ```yaml
 apiVersion: platform.skquad.ai/v1alpha1
@@ -136,7 +151,21 @@ metadata:
   name: skquad
   namespace: skquad
 spec:
-  version: "0.2"
+  version: latest
+  database:
+    mode: Bundled
+```
+
+The same platform signing people in with OIDC:
+
+```yaml
+apiVersion: platform.skquad.ai/v1alpha1
+kind: SkquadPlatform
+metadata:
+  name: skquad
+  namespace: skquad
+spec:
+  version: latest
   profile: standard
   authMode: oidc
   oidc:
@@ -190,9 +219,14 @@ CI also checks that the operator and the upstream chart set the same
 
 ## Security and production use
 
-- **Do not expose a dev install.** `install.sh` also sets
-  `devAuth.allowRemote`, so every pod in the cluster, agent pods included, is a
-  platform admin.
+- **Token mode's admin is whoever can mint its tokens.** The operator creates
+  the ServiceAccount `<name>-admin` with no RBAC; anyone who may run
+  `kubectl create token` against it signs in as platform admin. Widen the
+  allow list with `tokenAuth.additionalAdmins`, never by granting that
+  ServiceAccount anything.
+- **Do not expose a dev install** (`--auth-mode dev`): it has no login, and
+  `install.sh` also sets `devAuth.allowRemote`, so every pod in the cluster,
+  agent pods included, is a platform admin.
 - A real deployment needs OIDC, a production PostgreSQL
   (`database.mode: External`), TLS in front of the console, a network plugin
   that enforces NetworkPolicy, and backups.

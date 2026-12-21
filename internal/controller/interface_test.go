@@ -40,8 +40,6 @@ var _ = Describe("Interface phase", func() {
 		return types.NamespacedName{Name: n, Namespace: "default"}
 	}
 
-	// driveToInterface walks the platform through every earlier gate, so
-	// the interface phase is actually reached.
 	driveToInterface := func(p *platformv1alpha1.SkquadPlatform) {
 		GinkgoHelper()
 		Expect(k8sClient.Create(ctx, p)).To(Succeed())
@@ -74,18 +72,13 @@ var _ = Describe("Interface phase", func() {
 
 		var web appsv1.Deployment
 		Expect(k8sClient.Get(ctx, named(name+"-web"), &web)).To(Succeed())
-		// Server-side rendering calls the api-server inside the cluster.
 		value, ok := envValue(web.Spec.Template.Spec.Containers[0].Env, "SKQUAD_API_BASE_URL")
 		Expect(ok).To(BeTrue())
 		Expect(value).To(Equal("http://" + name + "-api-server.default.svc.cluster.local/api/v1"))
 
 		var embedder appsv1.Deployment
 		Expect(k8sClient.Get(ctx, named(name+"-embedder"), &embedder)).To(Succeed())
-		// Two copies of the model would want twice the memory, and on a
-		// GPU node they would contend for the same device.
 		Expect(embedder.Spec.Strategy.Type).To(Equal(appsv1.RecreateDeploymentStrategyType))
-		// Loading the model takes minutes on CPU; a short threshold would
-		// restart a pod that is working.
 		Expect(embedder.Spec.Template.Spec.Containers[0].ReadinessProbe.FailureThreshold).
 			To(Equal(int32(60)))
 	})
@@ -114,8 +107,6 @@ var _ = Describe("Interface phase", func() {
 		env := api.Spec.Template.Spec.Containers[0].Env
 
 		enabled, _ := envValue(env, "SKQUAD_MEMORY_EMBEDDINGS_ENABLED")
-		// Pointing it at a Service that is not there would make every
-		// memory write fail slowly instead of being plainly off.
 		Expect(enabled).To(Equal("false"))
 		_, ok := envValue(env, "SKQUAD_MEMORY_EMBEDDER_URL")
 		Expect(ok).To(BeFalse())
@@ -136,22 +127,56 @@ var _ = Describe("Interface phase", func() {
 		stored.Spec.Components.Embedder.Enabled = ptrTo(false)
 		Expect(k8sClient.Update(ctx, &stored)).To(Succeed())
 
-		// Switching the embedder off also rewrites the api-server's
-		// environment, so the control plane starts rolling and the phase
-		// ordering holds there until it settles. The removal happens on
-		// the pass after that, not this one.
 		_, err := reconcileOnce(ctx, key)
 		Expect(err).NotTo(HaveOccurred())
 		markDeploymentReady(ctx, name+"-api-server")
 		_, err = reconcileOnce(ctx, key)
 		Expect(err).NotTo(HaveOccurred())
 
-		// Reconciliation is level-triggered, so "not in the spec" has to
-		// mean gone, not left running from the previous profile.
 		err = k8sClient.Get(ctx, named(name+"-embedder"), &dep)
 		Expect(errors.IsNotFound(err)).To(BeTrue())
 		var svc corev1.Service
 		err = k8sClient.Get(ctx, named(name+"-embedder"), &svc)
+		Expect(errors.IsNotFound(err)).To(BeTrue())
+	})
+
+	It("wires the console for token sign-in and makes the admin account", func() {
+		p := validPlatform(name)
+		p.Spec.AuthMode = platformv1alpha1.AuthModeToken
+		p.Spec.OIDC = nil
+		driveToInterface(p)
+
+		var web appsv1.Deployment
+		Expect(k8sClient.Get(ctx, named(name+"-web"), &web)).To(Succeed())
+		env := web.Spec.Template.Spec.Containers[0].Env
+
+		forward, ok := envValue(env, "SKQUAD_API_FORWARD")
+		Expect(ok).To(BeTrue())
+		Expect(forward).To(Equal("true"))
+
+		hint, ok := envValue(env, "SKQUAD_TOKEN_HINT")
+		Expect(ok).To(BeTrue())
+		Expect(hint).To(Equal(
+			"kubectl -n default create token " + name + "-admin --audience=skquad-console --duration=8h"))
+
+		var sa corev1.ServiceAccount
+		Expect(k8sClient.Get(ctx, named(name+"-admin"), &sa)).To(Succeed())
+		Expect(sa.AutomountServiceAccountToken).To(HaveValue(BeFalse()))
+	})
+
+	It("does not forward the console API outside token mode", func() {
+		driveToInterface(validPlatform(name))
+
+		var web appsv1.Deployment
+		Expect(k8sClient.Get(ctx, named(name+"-web"), &web)).To(Succeed())
+		env := web.Spec.Template.Spec.Containers[0].Env
+		_, ok := envValue(env, "SKQUAD_API_FORWARD")
+		Expect(ok).To(BeFalse())
+		_, ok = envValue(env, "SKQUAD_TOKEN_HINT")
+		Expect(ok).To(BeFalse())
+
+		var sa corev1.ServiceAccount
+		err := k8sClient.Get(ctx, named(name+"-admin"), &sa)
 		Expect(errors.IsNotFound(err)).To(BeTrue())
 	})
 
@@ -164,8 +189,6 @@ var _ = Describe("Interface phase", func() {
 
 		var web appsv1.Deployment
 		Expect(k8sClient.Get(ctx, named(name+"-web"), &web)).To(Succeed())
-		// There is nothing to log in to, so offering a login would only
-		// fail confusingly.
 		_, ok := envValue(web.Spec.Template.Spec.Containers[0].Env, "SKQUAD_OIDC_ISSUER")
 		Expect(ok).To(BeFalse())
 	})
@@ -179,8 +202,6 @@ var _ = Describe("Interface phase", func() {
 		Expect(k8sClient.Get(ctx, named(name+"-web"), &web)).To(Succeed())
 		env := web.Spec.Template.Spec.Containers[0].Env
 
-		// Without the public origin Next.js builds redirects from its own
-		// bind address and sends people to localhost.
 		value, ok := envValue(env, "SKQUAD_PUBLIC_BASE_URL")
 		Expect(ok).To(BeTrue())
 		Expect(value).To(Equal("https://skquad.example.com"))

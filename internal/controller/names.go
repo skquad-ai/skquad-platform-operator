@@ -20,8 +20,6 @@ import (
 	platformv1alpha1 "github.com/skquad-ai/skquad-platform-operator/api/v1alpha1"
 )
 
-// Component names as they appear in status.components and in the names of
-// the objects each one owns.
 const (
 	ComponentPostgres    = "postgres"
 	ComponentApiServer   = "api-server"
@@ -33,8 +31,6 @@ const (
 	ComponentOperator    = "operator"
 )
 
-// componentName is the one rule for naming an object a component owns. A
-// new component needs no new rule, only its constant above.
 func componentName(p *platformv1alpha1.SkquadPlatform, component string) string {
 	return p.Name + "-" + component
 }
@@ -43,16 +39,10 @@ func skquadOperatorName(p *platformv1alpha1.SkquadPlatform) string {
 	return componentName(p, ComponentOperator)
 }
 
-// skquadOperatorClusterRoleName is namespaced by ':' for the same reason
-// the api-server's is: ':' cannot appear in a namespace name, so two
-// installs can never collide.
 func skquadOperatorClusterRoleName(p *platformv1alpha1.SkquadPlatform) string {
 	return p.Namespace + ":" + skquadOperatorName(p)
 }
 
-// webConsoleName does not follow componentName: its objects have been
-// named "-web" since the first release, and deriving it from
-// ComponentWebConsole would rename live Deployments and Services.
 func webConsoleName(p *platformv1alpha1.SkquadPlatform) string {
 	return p.Name + "-web"
 }
@@ -73,10 +63,6 @@ func fenceCanaryName(p *platformv1alpha1.SkquadPlatform) string {
 	return componentName(p, ComponentFenceCanary)
 }
 
-// gatewayServiceAccountUsername is the exact name the api-server matches
-// when deciding whether a caller on its internal listener may act as the
-// gateway. Exact, never a pattern: a wildcard would let any
-// ServiceAccount in the namespace take the role.
 func gatewayServiceAccountUsername(p *platformv1alpha1.SkquadPlatform) string {
 	return "system:serviceaccount:" + p.Namespace + ":" + toolGatewayName(p)
 }
@@ -93,25 +79,22 @@ func apiServerName(p *platformv1alpha1.SkquadPlatform) string {
 	return componentName(p, ComponentApiServer)
 }
 
-// apiServerInternalName is the Service in front of the api-server's second
-// listener, where /internal/v1 is served. Separate from the public Service
-// so a NetworkPolicy can open it to internal callers alone.
 func apiServerInternalName(p *platformv1alpha1.SkquadPlatform) string {
 	return apiServerName(p) + "-internal"
 }
 
-// apiServerTokenReviewName names the one cluster-scoped object the
-// api-server needs. The ':' separator cannot appear in a namespace name, so
-// two installs can never collide on it -- a '-' would let namespace
-// "foo-bar" + name "baz" meet namespace "foo" + name "bar-baz".
 func apiServerTokenReviewName(p *platformv1alpha1.SkquadPlatform) string {
 	return p.Namespace + ":" + apiServerName(p)
 }
 
-// internalAudience is the audience the api-server requires on the projected
-// ServiceAccount tokens its internal callers present. It must not be a
-// kube-apiserver audience: a token minted for that would otherwise work
-// against the Kubernetes API as well.
+func tokenAdminName(p *platformv1alpha1.SkquadPlatform) string {
+	return p.Name + "-admin"
+}
+
+func tokenAdminUsername(p *platformv1alpha1.SkquadPlatform) string {
+	return "system:serviceaccount:" + p.Namespace + ":" + tokenAdminName(p)
+}
+
 func internalAudience(p *platformv1alpha1.SkquadPlatform) string {
 	return apiServerName(p) + "." + p.Namespace + ".svc/internal"
 }
@@ -124,12 +107,8 @@ func llmGatewaySecretName(p *platformv1alpha1.SkquadPlatform) string {
 	return llmGatewayName(p)
 }
 
-// envControlPlaneURL is set by every component that calls the control
-// plane. Named once so a rename upstream cannot be half-applied.
 const envControlPlaneURL = "SKQUAD_CONTROL_PLANE_URL"
 
-// labelsFor is the label set every owned object carries. The component
-// label is what tells two Deployments of the same platform apart.
 func labelsFor(p *platformv1alpha1.SkquadPlatform, component string) map[string]string {
 	return map[string]string{
 		"app.kubernetes.io/name":       "skquad",

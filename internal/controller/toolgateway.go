@@ -37,25 +37,12 @@ import (
 const (
 	toolGatewayPort = 8080
 
-	// cpTokenPath is where the kubelet writes the projected token the
-	// gateway presents to the control plane's internal listener. The
-	// kubelet rotates it in place and the gateway re-reads it per call, so
-	// rotation needs no restart.
 	// #nosec G101 -- a mount path, not a credential. The token is written
-	// there by the kubelet at runtime and is never in this repository.
 	cpTokenPath = "/var/run/secrets/skquad/cp/token"
 
-	// toolGatewayTokenKey is the shared token the control plane presents to
-	// the gateway's MCP enumerate endpoint. It travels one way only: the
-	// gateway never sends it to the control plane, which authenticates
-	// callers by projected ServiceAccount token instead.
 	toolGatewayTokenKey = "token"
 )
 
-// reconcileToolPlane brings up the tool gateway and the canary that proves
-// its egress fence. It must not run before the control plane is ready: the
-// gateway's readiness is a fail-closed launch gate that needs the control
-// plane's policy path reachable, so starting it earlier only produces 503s.
 func (r *SkquadPlatformReconciler) reconcileToolPlane(
 	ctx context.Context, p *platformv1alpha1.SkquadPlatform,
 ) (gatewayReady, canaryReady bool, err error) {
@@ -72,9 +59,6 @@ func (r *SkquadPlatformReconciler) reconcileToolPlane(
 		return false, false, err
 	}
 
-	// The canary comes first. The gateway's probe reads a canary that does
-	// not resolve as inconclusive, so starting the gateway without one
-	// means waiting out the probe interval before it can ever be Ready.
 	canaryReady, err = r.reconcileFenceCanary(ctx, p)
 	if err != nil {
 		return false, false, err
@@ -90,7 +74,6 @@ func (r *SkquadPlatformReconciler) ensureToolGatewayServiceAccount(
 	return r.ensureServiceAccount(ctx, p, toolGatewayName(p), ComponentToolGateway)
 }
 
-// toolGatewayTokenRef is where the shared internal token lives.
 func toolGatewayTokenRef(p *platformv1alpha1.SkquadPlatform) (name, key string) {
 	if ref := p.Spec.Components.ToolGateway.InternalTokenSecret; ref != nil {
 		k := ref.Key
@@ -102,11 +85,6 @@ func toolGatewayTokenRef(p *platformv1alpha1.SkquadPlatform) (name, key string) 
 	return toolGatewaySecretName(p), toolGatewayTokenKey
 }
 
-// ensureToolGatewaySecret generates the shared token once. Unlike the
-// Postgres password and the LiteLLM master key, nothing stored anywhere
-// was encrypted with it, so regenerating it would only cost a restart.
-// It is still written once rather than every pass: rewriting it would make
-// the two sides disagree until both had rolled.
 func (r *SkquadPlatformReconciler) ensureToolGatewaySecret(
 	ctx context.Context, p *platformv1alpha1.SkquadPlatform,
 ) error {
@@ -164,14 +142,6 @@ func (r *SkquadPlatformReconciler) ensureToolGatewayService(
 	return err
 }
 
-// ensureToolGatewayPolicies writes the egress fence and the ingress rule.
-//
-// The fence is the whole point of this component. The gateway is the only
-// thing on the platform with general internet access, which makes it the
-// one place a tool call could be turned around and aimed back at the
-// cluster. NetworkPolicy can only allow, so "the internet but nothing
-// inside" has to be written as 0.0.0.0/0 with the cluster's own ranges
-// carved out, plus named exceptions for the few things it must reach.
 func (r *SkquadPlatformReconciler) ensureToolGatewayPolicies(
 	ctx context.Context, p *platformv1alpha1.SkquadPlatform,
 ) error {
@@ -195,9 +165,6 @@ func (r *SkquadPlatformReconciler) ensureToolGatewayPolicies(
 				},
 			},
 			{
-				// The control plane's internal listener only. The gateway
-				// has no business on the public port: nothing it calls is
-				// served there.
 				To: []networkingv1.NetworkPolicyPeer{{
 					NamespaceSelector: &metav1.LabelSelector{
 						MatchLabels: map[string]string{"kubernetes.io/metadata.name": p.Namespace},
@@ -211,8 +178,6 @@ func (r *SkquadPlatformReconciler) ensureToolGatewayPolicies(
 				},
 			},
 			{
-				// One except list, not one per CIDR: separate ipBlock peers
-				// would each allow everything the others excluded.
 				To: []networkingv1.NetworkPolicyPeer{{
 					IPBlock: &networkingv1.IPBlock{
 						CIDR:   "0.0.0.0/0",
@@ -238,9 +203,6 @@ func (r *SkquadPlatformReconciler) ensureToolGatewayPolicies(
 		ingress.Labels = labelsFor(p, ComponentToolGateway)
 		ingress.Spec.PodSelector = metav1.LabelSelector{MatchLabels: selectorFor(p, ComponentToolGateway)}
 		ingress.Spec.PolicyTypes = []networkingv1.PolicyType{networkingv1.PolicyTypeIngress}
-		// Any in-cluster source may reach the port; the gateway checks
-		// agent credentials itself. Selecting agent pods here is not
-		// possible, because squad namespaces are created as squads are.
 		ingress.Spec.Ingress = []networkingv1.NetworkPolicyIngressRule{{
 			Ports: []networkingv1.NetworkPolicyPort{
 				{Protocol: ptrTo(corev1.ProtocolTCP), Port: ptrTo(intstr.FromString("http"))},
@@ -270,9 +232,6 @@ func (r *SkquadPlatformReconciler) ensureToolGatewayDeployment(
 		dep.Spec.Selector = &metav1.LabelSelector{MatchLabels: selectorFor(p, ComponentToolGateway)}
 		dep.Spec.Template.Labels = labelsFor(p, ComponentToolGateway)
 		dep.Spec.Template.Spec.ServiceAccountName = toolGatewayName(p)
-		// The gateway never calls the Kubernetes API. The only token in
-		// the pod is the projected one below, which the kube-apiserver
-		// will not accept.
 		dep.Spec.Template.Spec.AutomountServiceAccountToken = ptrTo(false)
 		dep.Spec.Template.Spec.NodeSelector = spec.NodeSelector
 		dep.Spec.Template.Spec.Tolerations = spec.Tolerations
@@ -299,7 +258,7 @@ func (r *SkquadPlatformReconciler) ensureToolGatewayDeployment(
 		dep.Spec.Template.Spec.Containers = []corev1.Container{{
 			Name:            "tool-gateway",
 			Image:           componentImage(p, repoToolGateway, spec.ComponentSpec),
-			ImagePullPolicy: corev1.PullIfNotPresent,
+			ImagePullPolicy: pullPolicy(componentImage(p, repoToolGateway, spec.ComponentSpec)),
 			Ports: []corev1.ContainerPort{{
 				Name:          "http",
 				ContainerPort: toolGatewayPort,
@@ -311,14 +270,11 @@ func (r *SkquadPlatformReconciler) ensureToolGatewayDeployment(
 				{Name: "SKQUAD_CP_INTERNAL_URL", Value: apiServerInternalURL(p)},
 				{Name: "SKQUAD_CP_TOKEN_FILE", Value: cpTokenPath},
 				{Name: "SKQUAD_TOOL_GATEWAY_AUDIT_SINK", Value: "stdout"},
-				// probe: dial the canary and require the dial to fail.
 				{Name: "SKQUAD_TOOL_GATEWAY_BOUNDARY_VERIFIER", Value: "probe"},
 				{Name: "SKQUAD_TOOL_GATEWAY_BOUNDARY_CANARY", Value: fenceCanaryProbeTargets(p)},
 				{Name: "SKQUAD_TOOL_GATEWAY_BOUNDARY_PROBE_INTERVAL", Value: "10s"},
 				{Name: "SKQUAD_TOOL_GATEWAY_BOUNDARY_PROBE_TIMEOUT", Value: "2s"},
 				{Name: "SKQUAD_TOOL_GATEWAY_BOUNDARY_PROBE_REQUIRED", Value: "3"},
-				// Optional so a missing Secret degrades the one endpoint
-				// that needs it instead of crash-looping the gateway.
 				optionalSecretEnv("SKQUAD_GATEWAY_INTERNAL_TOKEN", tokenName, tokenKey),
 			},
 			VolumeMounts: []corev1.VolumeMount{{
@@ -338,10 +294,6 @@ func (r *SkquadPlatformReconciler) ensureToolGatewayDeployment(
 				TimeoutSeconds:   3,
 				FailureThreshold: 3,
 			},
-			// /readyz stays 503 until the control plane's policy path is
-			// proven reachable and the fence is confirmed. The pod takes no
-			// traffic until then, so this Deployment reporting Ready is
-			// what "the canary passed" means.
 			ReadinessProbe: &corev1.Probe{
 				ProbeHandler:     httpProbe("/readyz", "http"),
 				PeriodSeconds:    5,

@@ -43,39 +43,30 @@ var _ = Describe("Profiles", func() {
 		p := withProfile(platformv1alpha1.ProfileStandard)
 		Expect(webConsoleEnabled(p)).To(BeTrue())
 		Expect(embedderEnabled(p)).To(BeTrue())
-		// The quarantined services stay off: they need namespaces and
-		// policies of their own.
-		Expect(browserServiceEnabled(p)).To(BeFalse())
-		Expect(terminalServiceEnabled(p)).To(BeFalse())
 	})
 
-	It("adds the quarantined services at complete", func() {
-		p := withProfile(platformv1alpha1.ProfileComplete)
-		Expect(webConsoleEnabled(p)).To(BeTrue())
-		Expect(embedderEnabled(p)).To(BeTrue())
-		Expect(browserServiceEnabled(p)).To(BeTrue())
-		Expect(terminalServiceEnabled(p)).To(BeTrue())
-		Expect(agentEgressEnabled(p)).To(BeTrue())
-	})
-
-	It("leaves k8s-mcp off at every profile", func() {
+	It("keeps the quarantined services and k8s-mcp off at every profile", func() {
 		for _, profile := range []platformv1alpha1.Profile{
 			platformv1alpha1.ProfileMinimal,
 			platformv1alpha1.ProfileStandard,
-			platformv1alpha1.ProfileComplete,
 		} {
-			// It is only useful with an explicit namespace scope and app
-			// allowlist, and fails closed without them. Nobody should get
-			// it by picking a profile.
-			Expect(k8sMcpEnabled(withProfile(profile))).To(BeFalse(), string(profile))
+			p := withProfile(profile)
+			Expect(browserServiceEnabled(p)).To(BeFalse(), string(profile))
+			Expect(terminalServiceEnabled(p)).To(BeFalse(), string(profile))
+			Expect(agentEgressEnabled(p)).To(BeFalse(), string(profile))
+			Expect(k8sMcpEnabled(p)).To(BeFalse(), string(profile))
 		}
+	})
+
+	It("still turns a quarantined service on by its own switch", func() {
+		p := withProfile(platformv1alpha1.ProfileStandard)
+		p.Spec.Components.AgentEgress.Enabled = ptrTo(true)
+		Expect(agentEgressEnabled(p)).To(BeTrue())
 	})
 
 	It("lets a component override the profile in both directions", func() {
 		off := withProfile(platformv1alpha1.ProfileStandard)
 		off.Spec.Components.Embedder.Enabled = ptrTo(false)
-		// There is no arm64 embedder image upstream, so a local install
-		// has to be able to turn it off without dropping to minimal.
 		Expect(embedderEnabled(off)).To(BeFalse())
 		Expect(webConsoleEnabled(off)).To(BeTrue())
 

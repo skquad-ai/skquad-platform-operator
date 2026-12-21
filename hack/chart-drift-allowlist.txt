@@ -26,6 +26,10 @@ SKQUAD_BROWSER_SHARED_PROXY_URL browser service not reconciled yet
 SKQUAD_BROWSER_TOKEN_KEY browser service not reconciled yet
 SKQUAD_BROWSER_TOKEN_KEY_PREVIOUS browser service not reconciled yet
 SKQUAD_BROWSER_TOLERATIONS browser service not reconciled yet
+SKQUAD_BROWSER_PER_AGENT_NAMESPACE browser service not reconciled yet
+SKQUAD_BROWSER_PROXY_NAMESPACE browser service not reconciled yet
+SKQUAD_BROWSER_PROXY_POD_LABELS browser service not reconciled yet
+SKQUAD_OPERATOR_SERVICE_ACCOUNT_NAME browser service not reconciled yet (the operator's browser binding subject)
 
 # The operator does not reconcile the terminal service yet.
 SKQUAD_DRIFT_CERT_TTL_SECONDS terminal service not reconciled yet
@@ -51,6 +55,7 @@ SKQUAD_TERMINAL_SESSION_IDLE_TIMEOUT_SECONDS terminal service not reconciled yet
 SKQUAD_AGENT_EGRESS_PROXY_NAMESPACE agent egress proxy not reconciled yet
 SKQUAD_AGENT_EGRESS_PROXY_POD_LABELS agent egress proxy not reconciled yet
 SKQUAD_AGENT_EGRESS_PROXY_URL agent egress proxy not reconciled yet
+SKQUAD_AGENT_EGRESS_ENABLED agent egress proxy not reconciled yet (the console's egress indicator)
 
 # Set by the chart, not by the operator.
 SKQUAD_AGENT_BUILTIN_TOOLS_ENABLED not reviewed

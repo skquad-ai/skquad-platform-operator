@@ -38,7 +38,6 @@ spec:
     name: v1alpha1
     schema:
       openAPIV3Schema:
-        description: SkquadPlatform is the Schema for the skquadplatforms API.
         properties:
           apiVersion:
             description: |-
@@ -58,35 +57,25 @@ spec:
           metadata:
             type: object
           spec:
-            description: SkquadPlatformSpec defines the desired state of SkquadPlatform.
             properties:
               authMode:
-                default: oidc
-                description: |-
-                  AuthMode for the control plane. "oidc" validates bearer tokens from
-                  the configured issuer and is the only mode to deploy. "dev" turns
-                  authentication off entirely and is reachable only by also writing
-                  devAuth.acknowledgeInsecure, because OIDC discovery resolves over
-                  the network and a cluster with no issuer cannot start the control
-                  plane at all.
+                default: token
                 enum:
                 - oidc
+                - token
                 - dev
                 type: string
               breakGlass:
-                description: |-
-                  BreakGlass is the emergency login path, off unless asked for. It is
-                  orthogonal to AuthMode, not an alternative to it.
                 properties:
                   allowedCIDRs:
-                    description: AllowedCIDRs are the source networks that may use
-                      break-glass.
                     items:
                       type: string
                     type: array
                   credentialsSecret:
-                    description: CredentialsSecret holds the password hash and the
-                      JWT signing key.
+                    description: |-
+                      SecretKeyRef names a key in a Secret. Credentials are referenced, never
+                      inlined: upstream's chart defaults ship a known development password and
+                      a development master key.
                     properties:
                       key:
                         default: url
@@ -125,11 +114,6 @@ spec:
                 - message: credentialsSecret is required when break-glass is enabled
                   rule: '!self.enabled || has(self.credentialsSecret)'
               components:
-                description: |-
-                  ComponentsSpec holds every component's sizing and placement. Components
-                  are defined here rather than as CRs of their own: nobody applies an
-                  api-server independently of the platform it belongs to. The CRs users do
-                  author on their own -- Squad and Agent -- stay separate, upstream.
                 properties:
                   agentEgress:
                     description: |-
@@ -1463,13 +1447,8 @@ spec:
                     type: object
                 type: object
               database:
-                description: Database the control plane uses.
                 properties:
                   bundled:
-                    description: |-
-                      BundledDatabaseSpec sizes the Postgres this operator runs. The image is
-                      pgvector, not stock Postgres: the control plane's memory search needs the
-                      vector extension.
                     properties:
                       imageDigest:
                         pattern: ^sha256:[a-f0-9]{64}$
@@ -1535,7 +1514,6 @@ spec:
                             type: object
                         type: object
                       storageClassName:
-                        description: StorageClassName empty means the cluster default.
                         type: string
                       storageSize:
                         anyOf:
@@ -1546,8 +1524,10 @@ spec:
                         x-kubernetes-int-or-string: true
                     type: object
                   external:
-                    description: External names the Secret holding the connection
-                      URL.
+                    description: |-
+                      SecretKeyRef names a key in a Secret. Credentials are referenced, never
+                      inlined: upstream's chart defaults ship a known development password and
+                      a development master key.
                     properties:
                       key:
                         default: url
@@ -1560,8 +1540,6 @@ spec:
                     type: object
                   mode:
                     default: Bundled
-                    description: DatabaseMode selects where the control plane's Postgres
-                      comes from.
                     enum:
                     - Bundled
                     - External
@@ -1576,37 +1554,20 @@ spec:
                 - message: bundled may only be set when mode is Bundled
                   rule: self.mode == 'Bundled' || !has(self.bundled)
               devAuth:
-                description: DevAuth is only read when AuthMode is dev.
                 properties:
                   acknowledgeInsecure:
-                    description: |-
-                      AcknowledgeInsecure must be set for dev mode to be accepted. There is
-                      no default and no way to get dev mode without writing it: the field
-                      is the whole point, making "every caller is a platform admin" a thing
-                      someone typed rather than a thing they inherited.
                     enum:
                     - true
                     type: boolean
                   allowRemote:
                     default: false
-                    description: |-
-                      AllowRemote serves callers that are not on loopback. Without it, dev
-                      mode answers only `kubectl port-forward`, which keeps the blast
-                      radius at whoever can already reach the API. With it, every pod in
-                      the cluster -- agent pods included -- becomes a platform admin by
-                      sending no credentials at all.
                     type: boolean
                 required:
                 - acknowledgeInsecure
                 type: object
               oidc:
-                description: OIDC is the identity provider the control plane trusts.
                 properties:
                   adminGroups:
-                    description: |-
-                      AdminGroups are the IdP group claims that map to platform_admin.
-                      Without one, every authenticated user lands as an ordinary user and
-                      nobody can administer the platform -- it comes up and is unusable.
                     items:
                       type: string
                     type: array
@@ -1614,8 +1575,10 @@ spec:
                     minLength: 1
                     type: string
                   clientSecret:
-                    description: ClientSecret holds the web console's OIDC client
-                      credentials.
+                    description: |-
+                      SecretKeyRef names a key in a Secret. Credentials are referenced, never
+                      inlined: upstream's chart defaults ship a known development password and
+                      a development master key.
                     properties:
                       key:
                         default: url
@@ -1635,22 +1598,24 @@ spec:
                 type: object
               profile:
                 default: standard
-                description: |-
-                  Profile selects the component set. minimal is the control plane and
-                  its gateways; standard adds the console and embedder; complete adds
-                  the browser, terminal and egress components.
                 enum:
                 - minimal
                 - standard
-                - complete
                 type: string
               registry:
                 default: ghcr.io/skquad-ai
-                description: Registry holding the component images.
                 type: string
+              tokenAuth:
+                properties:
+                  additionalAdmins:
+                    items:
+                      type: string
+                    type: array
+                  audience:
+                    default: skquad-console
+                    type: string
+                type: object
               version:
-                description: Version is the upstream skquad release this platform
-                  tracks.
                 minLength: 1
                 type: string
             required:
@@ -1666,19 +1631,17 @@ spec:
               rule: self.authMode != 'dev' || (has(self.devAuth) && self.devAuth.acknowledgeInsecure)
             - message: devAuth may only be set when authMode is dev
               rule: self.authMode == 'dev' || !has(self.devAuth)
+            - message: tokenAuth may only be set when authMode is token
+              rule: self.authMode == 'token' || !has(self.tokenAuth)
             - message: 'oidc mode needs oidc.adminGroups, or break-glass enabled:
                 with neither, every user lands as an ordinary user and nobody can
                 administer the platform'
               rule: self.authMode != 'oidc' || (has(self.oidc) && has(self.oidc.adminGroups)
                 && size(self.oidc.adminGroups) > 0) || (has(self.breakGlass) && self.breakGlass.enabled)
           status:
-            description: SkquadPlatformStatus defines the observed state of SkquadPlatform.
             properties:
               components:
                 items:
-                  description: |-
-                    ComponentState is one component's observed state, reported here because
-                    components have no CR of their own to carry status.
                   properties:
                     conditions:
                       items:
@@ -1753,7 +1716,6 @@ spec:
                 - name
                 x-kubernetes-list-type: map
               componentsReady:
-                description: ComponentsReady reads "3/5".
                 type: string
               conditions:
                 items:
@@ -1818,7 +1780,6 @@ spec:
                 format: int64
                 type: integer
               phase:
-                description: Phase names the install phase currently being reconciled.
                 type: string
             type: object
         type: object

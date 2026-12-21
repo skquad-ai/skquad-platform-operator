@@ -81,7 +81,7 @@ die()  { printf '%s%serror:%s %s\n' "$red" "$bold" "$off" "$*" >&2; exit 1; }
 confirm() {
   local prompt="$1" reply
   [ "$ASSUME_YES" = "1" ] && return 0
-  [ -e /dev/tty ] || die "$2"
+  ( : > /dev/tty ) 2>/dev/null || die "$2"
   printf '%s [y/N] ' "$prompt" > /dev/tty
   read -r reply < /dev/tty || die "$2"
   case "$reply" in [yY]|[yY][eE][sS]) return 0 ;; *) die "cancelled" ;; esac

@@ -129,7 +129,7 @@ func (r *SkquadPlatformReconciler) ensureOperatorDeployment(
 				{Name: envControlPlaneURL, Value: apiServerURL(p)},
 				{Name: "SKQUAD_EMBEDDER_NAMESPACE", Value: p.Namespace},
 			},
-			Resources: spec.Resources,
+			Resources: withMemoryDefaults(spec.Resources, "64Mi", "256Mi"),
 			LivenessProbe: &corev1.Probe{
 				ProbeHandler:        httpProbe("/healthz", "health"),
 				InitialDelaySeconds: 15,

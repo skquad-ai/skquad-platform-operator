@@ -205,6 +205,7 @@ func (r *SkquadPlatformReconciler) ensureFenceCanaryDeployment(
 				{Name: "canary-80", ContainerPort: canaryPortHTTP, Protocol: corev1.ProtocolTCP},
 				{Name: "canary-443", ContainerPort: canaryPortHTTPS, Protocol: corev1.ProtocolTCP},
 			},
+			Resources: withMemoryDefaults(corev1.ResourceRequirements{}, "32Mi", "128Mi"),
 			SecurityContext: &corev1.SecurityContext{
 				AllowPrivilegeEscalation: ptrTo(false),
 				ReadOnlyRootFilesystem:   ptrTo(true),

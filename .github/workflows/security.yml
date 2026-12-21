@@ -75,7 +75,7 @@ jobs:
       # rule id and the reason on the line itself, so an ignore is reviewed
       # in the diff that adds it rather than buried in config.
       - name: Run gosec (fail on HIGH/CRITICAL)
-        run: $(go env GOPATH)/bin/gosec -severity high -sort severity ./...
+        run: $(go env GOPATH)/bin/gosec -severity high ./...
 
   secrets:
     name: Secrets (gitleaks)

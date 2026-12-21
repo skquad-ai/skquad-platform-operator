@@ -31,13 +31,24 @@ import (
 	metav1 "k8s.io/apimachinery/pkg/apis/meta/v1"
 	"k8s.io/apimachinery/pkg/runtime"
 	"k8s.io/apimachinery/pkg/types"
-	"k8s.io/apimachinery/pkg/util/intstr"
 	ctrl "sigs.k8s.io/controller-runtime"
 	"sigs.k8s.io/controller-runtime/pkg/client"
 	"sigs.k8s.io/controller-runtime/pkg/controller/controllerutil"
 	logf "sigs.k8s.io/controller-runtime/pkg/log"
 
 	platformv1alpha1 "github.com/skquad-ai/skquad-platform-operator/api/v1alpha1"
+	"github.com/skquad-ai/skquad-platform-operator/internal/components"
+	"github.com/skquad-ai/skquad-platform-operator/internal/components/apiserver"
+	"github.com/skquad-ai/skquad-platform-operator/internal/components/browserservice"
+	"github.com/skquad-ai/skquad-platform-operator/internal/components/httpproxy"
+	"github.com/skquad-ai/skquad-platform-operator/internal/components/k8smcp"
+	"github.com/skquad-ai/skquad-platform-operator/internal/components/llmgateway"
+	"github.com/skquad-ai/skquad-platform-operator/internal/components/postgres"
+	"github.com/skquad-ai/skquad-platform-operator/internal/components/skquadoperator"
+	"github.com/skquad-ai/skquad-platform-operator/internal/components/terminalservice"
+	"github.com/skquad-ai/skquad-platform-operator/internal/components/toolplane"
+	"github.com/skquad-ai/skquad-platform-operator/internal/components/webconsole"
+	"github.com/skquad-ai/skquad-platform-operator/internal/platform"
 )
 
 const requeueWhilePending = 10 * time.Second
@@ -68,7 +79,11 @@ type SkquadPlatformReconciler struct {
 // +kubebuilder:rbac:groups=skquad.io,resources=squads;agents,verbs=get;list;watch;create;update;patch;delete
 // +kubebuilder:rbac:groups=skquad.io,resources=squads/status;agents/status,verbs=get;update;patch
 // +kubebuilder:rbac:groups=authentication.k8s.io,resources=tokenreviews,verbs=create
-// +kubebuilder:rbac:groups=rbac.authorization.k8s.io,resources=clusterroles,resourceNames=skquad-api-agent-workspace-exec,verbs=bind
+// +kubebuilder:rbac:groups=rbac.authorization.k8s.io,resources=clusterroles,verbs=bind
+// +kubebuilder:rbac:groups=autoscaling,resources=horizontalpodautoscalers,verbs=get;list;watch;create;update;patch;delete
+// +kubebuilder:rbac:groups="",resources=pods/log,verbs=get
+// +kubebuilder:rbac:groups="",resources=events,verbs=get;list
+// +kubebuilder:rbac:groups=argoproj.io,resources=applications,verbs=get;list;patch
 
 func (r *SkquadPlatformReconciler) Reconcile(ctx context.Context, req ctrl.Request) (ctrl.Result, error) {
 	res, err := r.reconcilePhases(ctx, req)
@@ -102,102 +117,94 @@ func (r *SkquadPlatformReconciler) reportPhaseError(
 	return client.IgnoreNotFound(r.Status().Update(ctx, &p))
 }
 
-func (r *SkquadPlatformReconciler) reconcilePhases(ctx context.Context, req ctrl.Request) (ctrl.Result, error) {
-	log := logf.FromContext(ctx)
+// phaseEntry is one component and the label its errors carry, matching the
+// wording the phases used before components became packages.
+type phaseEntry struct {
+	label string
+	c     components.Component
+}
 
-	var platform platformv1alpha1.SkquadPlatform
-	if err := r.Get(ctx, req.NamespacedName, &platform); err != nil {
+type phase struct {
+	name    string
+	entries []phaseEntry
+}
+
+// phases is the install order: each phase is applied only once every phase
+// before it reports ready.
+func (r *SkquadPlatformReconciler) phases() []phase {
+	rt := components.Runtime{Client: r.Client, Scheme: r.Scheme}
+	return []phase{
+		{platformv1alpha1.PhaseDatabase, []phaseEntry{
+			{"database phase", postgres.New(rt)},
+		}},
+		{platformv1alpha1.PhaseControl, []phaseEntry{
+			{"llm gateway", llmgateway.New(rt)},
+			{"api server", apiserver.New(rt)},
+		}},
+		{platformv1alpha1.PhaseToolPlane, []phaseEntry{
+			{"tool plane", toolplane.New(rt)},
+		}},
+		{platformv1alpha1.PhaseInterface, []phaseEntry{
+			{"interface phase", webconsole.NewEmbedder(rt)},
+			{"interface phase", webconsole.NewConsole(rt)},
+		}},
+		{platformv1alpha1.PhaseExtras, []phaseEntry{
+			{"extras phase", skquadoperator.New(rt)},
+			{"extras phase: http proxy", httpproxy.New(rt)},
+			{"extras phase: browser service", browserservice.New(rt)},
+			{"extras phase: terminal service", terminalservice.New(rt)},
+			{"extras phase: k8s mcp", k8smcp.New(rt)},
+		}},
+	}
+}
+
+func (r *SkquadPlatformReconciler) reconcilePhases(ctx context.Context, req ctrl.Request) (ctrl.Result, error) {
+	var plat platformv1alpha1.SkquadPlatform
+	if err := r.Get(ctx, req.NamespacedName, &plat); err != nil {
 		return ctrl.Result{}, client.IgnoreNotFound(err)
 	}
 
-	if !platform.DeletionTimestamp.IsZero() {
-		return r.finalize(ctx, &platform)
+	if !plat.DeletionTimestamp.IsZero() {
+		return r.finalize(ctx, &plat)
 	}
-	if !controllerutil.ContainsFinalizer(&platform, clusterScopedFinalizer) {
-		controllerutil.AddFinalizer(&platform, clusterScopedFinalizer)
-		if err := r.Update(ctx, &platform); err != nil {
+	if !controllerutil.ContainsFinalizer(&plat, clusterScopedFinalizer) {
+		controllerutil.AddFinalizer(&plat, clusterScopedFinalizer)
+		if err := r.Update(ctx, &plat); err != nil {
 			return ctrl.Result{}, err
 		}
 	}
 
 	status := &statusBuilder{}
 
-	dbReady, err := r.reconcileDatabase(ctx, &platform)
-	if errors.Is(err, ErrOrphanedPostgresVolume) {
-		log.Info("refusing to reconcile", "reason", "orphaned postgres volume")
-		status.add(ComponentPostgres, false)
-		return r.degraded(ctx, &platform, status,
-			"OrphanedDatabaseVolume",
-			fmt.Sprintf("the volume data-%s-0 exists but Secret %s, which held its password, does not. "+
-				"Postgres stores only a hash, so the password cannot be recovered. "+
-				"Restore that Secret to keep the data, or delete the volume to start a new database.",
-				postgresName(&platform), postgresSecretName(&platform)))
-	}
-	if err != nil {
-		return ctrl.Result{}, fmt.Errorf("database phase: %w", err)
-	}
-	status.add(ComponentPostgres, dbReady)
-
-	if !dbReady {
-		return r.waitAt(ctx, &platform, status, platformv1alpha1.PhaseDatabase)
-	}
-
-	gatewayReady, err := r.reconcileLlmGateway(ctx, &platform)
-	if errors.Is(err, ErrOrphanedGatewayCredentials) {
-		log.Info("refusing to reconcile", "reason", "orphaned gateway credentials")
-		status.add(ComponentLlmGateway, false)
-		return r.degraded(ctx, &platform, status,
-			"OrphanedGatewayCredentials",
-			fmt.Sprintf("the database volume exists but Secret %s, holding the LiteLLM master key, does not. "+
-				"That key encrypts the provider credentials stored in the database, so a new one would leave "+
-				"them unreadable. Restore that Secret, or delete the volume to start a new database.",
-				llmGatewaySecretName(&platform)))
-	}
-	if err != nil {
-		return ctrl.Result{}, fmt.Errorf("llm gateway: %w", err)
-	}
-	status.add(ComponentLlmGateway, gatewayReady)
-
-	apiReady, err := r.reconcileApiServer(ctx, &platform)
-	if err != nil {
-		return ctrl.Result{}, fmt.Errorf("api server: %w", err)
-	}
-	status.add(ComponentApiServer, apiReady)
-
-	if !gatewayReady || !apiReady {
-		return r.waitAt(ctx, &platform, status, platformv1alpha1.PhaseControl)
+	for _, ph := range r.phases() {
+		phaseReady := true
+		for _, entry := range ph.entries {
+			if !entry.c.Enabled(&plat) {
+				if err := entry.c.Remove(ctx, &plat); err != nil {
+					return ctrl.Result{}, fmt.Errorf("%s: %w", entry.label, err)
+				}
+				continue
+			}
+			statuses, err := entry.c.Reconcile(ctx, &plat)
+			var deg *components.Degraded
+			if errors.As(err, &deg) {
+				status.addAll(statuses)
+				return r.degraded(ctx, &plat, status, ph.name, deg.Reason, deg.Message)
+			}
+			if err != nil {
+				return ctrl.Result{}, fmt.Errorf("%s: %w", entry.label, err)
+			}
+			status.addAll(statuses)
+			for _, s := range statuses {
+				phaseReady = phaseReady && s.Ready
+			}
+		}
+		if !phaseReady {
+			return r.waitAt(ctx, &plat, status, ph.name)
+		}
 	}
 
-	toolReady, canaryReady, err := r.reconcileToolPlane(ctx, &platform)
-	if err != nil {
-		return ctrl.Result{}, fmt.Errorf("tool plane: %w", err)
-	}
-	status.add(ComponentFenceCanary, canaryReady)
-	status.add(ComponentToolGateway, toolReady)
-
-	if !toolReady || !canaryReady {
-		return r.waitAt(ctx, &platform, status, platformv1alpha1.PhaseToolPlane)
-	}
-
-	interfaceReady, err := r.reconcileInterface(ctx, &platform, status)
-	if err != nil {
-		return ctrl.Result{}, fmt.Errorf("interface phase: %w", err)
-	}
-	if !interfaceReady {
-		return r.waitAt(ctx, &platform, status, platformv1alpha1.PhaseInterface)
-	}
-
-	operatorReady, err := r.reconcileSkquadOperator(ctx, &platform)
-	if err != nil {
-		return ctrl.Result{}, fmt.Errorf("extras phase: %w", err)
-	}
-	status.add(ComponentOperator, operatorReady)
-
-	if !operatorReady {
-		return r.waitAt(ctx, &platform, status, platformv1alpha1.PhaseExtras)
-	}
-
-	return r.finish(ctx, &platform, status, platformv1alpha1.PhaseReady)
+	return r.finish(ctx, &plat, status, platformv1alpha1.PhaseReady)
 }
 
 const clusterScopedFinalizer = "platform.skquad.ai/cluster-scoped-rbac"
@@ -208,8 +215,9 @@ func (r *SkquadPlatformReconciler) finalize(
 	if !controllerutil.ContainsFinalizer(p, clusterScopedFinalizer) {
 		return ctrl.Result{}, nil
 	}
+	rt := components.Runtime{Client: r.Client, Scheme: r.Scheme}
 
-	for _, name := range []string{apiServerTokenReviewName(p), skquadOperatorClusterRoleName(p)} {
+	for _, name := range []string{platform.ApiServerTokenReviewName(p), platform.SkquadOperatorClusterRoleName(p), platform.HTTPProxyCallersName(p)} {
 		binding := &rbacv1.ClusterRoleBinding{ObjectMeta: metav1.ObjectMeta{Name: name}}
 		if err := client.IgnoreNotFound(r.Delete(ctx, binding)); err != nil {
 			return ctrl.Result{}, err
@@ -218,6 +226,24 @@ func (r *SkquadPlatformReconciler) finalize(
 		if err := client.IgnoreNotFound(r.Delete(ctx, role)); err != nil {
 			return ctrl.Result{}, err
 		}
+	}
+	browserRole := &rbacv1.ClusterRole{ObjectMeta: metav1.ObjectMeta{Name: platform.SquadBrowserClusterRoleName(p)}}
+	if err := client.IgnoreNotFound(r.Delete(ctx, browserRole)); err != nil {
+		return ctrl.Result{}, err
+	}
+
+	for _, ns := range []string{platform.BrowserNamespaceName(p), platform.EgressNamespaceName(p), platform.TerminalNamespaceName(p)} {
+		if err := components.DeleteQuarantineNamespace(ctx, rt, ns); err != nil {
+			return ctrl.Result{}, err
+		}
+	}
+
+	never := func(string) bool { return false }
+	if err := k8smcp.CleanStaleRBAC(ctx, rt, p, platform.K8sMcpReaderName(p), never); err != nil {
+		return ctrl.Result{}, err
+	}
+	if err := k8smcp.CleanStaleRBAC(ctx, rt, p, platform.K8sMcpArgoRoleName(p), never); err != nil {
+		return ctrl.Result{}, err
 	}
 
 	var platforms platformv1alpha1.SkquadPlatformList
@@ -232,7 +258,7 @@ func (r *SkquadPlatformReconciler) finalize(
 		}
 	}
 	if last {
-		role := &rbacv1.ClusterRole{ObjectMeta: metav1.ObjectMeta{Name: agentWorkspaceExecRole}}
+		role := &rbacv1.ClusterRole{ObjectMeta: metav1.ObjectMeta{Name: skquadoperator.AgentWorkspaceExecRole}}
 		if err := client.IgnoreNotFound(r.Delete(ctx, role)); err != nil {
 			return ctrl.Result{}, err
 		}
@@ -240,15 +266,6 @@ func (r *SkquadPlatformReconciler) finalize(
 
 	controllerutil.RemoveFinalizer(p, clusterScopedFinalizer)
 	return ctrl.Result{}, r.Update(ctx, p)
-}
-
-func (r *SkquadPlatformReconciler) reconcileDatabase(
-	ctx context.Context, p *platformv1alpha1.SkquadPlatform,
-) (bool, error) {
-	if p.Spec.Database.Mode == platformv1alpha1.DatabaseExternal {
-		return r.externalDatabaseReady(ctx, p)
-	}
-	return r.reconcileBundledPostgres(ctx, p)
 }
 
 func (r *SkquadPlatformReconciler) finish(
@@ -307,9 +324,10 @@ func (r *SkquadPlatformReconciler) degraded(
 	ctx context.Context,
 	p *platformv1alpha1.SkquadPlatform,
 	status *statusBuilder,
+	phase string,
 	reason, message string,
 ) (ctrl.Result, error) {
-	p.Status.Phase = platformv1alpha1.PhaseDatabase
+	p.Status.Phase = phase
 	p.Status.Components = status.components
 	p.Status.ComponentsReady = status.summary()
 	p.Status.ObservedGeneration = p.Generation
@@ -345,6 +363,12 @@ func (s *statusBuilder) add(name string, ready bool) {
 	})
 }
 
+func (s *statusBuilder) addAll(statuses []components.Status) {
+	for _, st := range statuses {
+		s.add(st.Name, st.Ready)
+	}
+}
+
 func (s *statusBuilder) summary() string {
 	return fmt.Sprintf("%d/%d", s.ready, len(s.components))
 }
@@ -362,76 +386,6 @@ func setCondition(conditions *[]metav1.Condition, next metav1.Condition) {
 		return
 	}
 	*conditions = append(*conditions, next)
-}
-
-func ptrTo[T any](v T) *T { return &v }
-
-func replicasOrOne(replicas *int32) *int32 {
-	if replicas == nil {
-		return ptrTo(int32(1))
-	}
-	return replicas
-}
-
-func httpProbe(path, port string) corev1.ProbeHandler {
-	return corev1.ProbeHandler{
-		HTTPGet: &corev1.HTTPGetAction{
-			Path: path,
-			Port: intstr.FromString(port),
-		},
-	}
-}
-
-func deploymentReadyByKey(ctx context.Context, c client.Client, key types.NamespacedName) (bool, error) {
-	var live appsv1.Deployment
-	if err := c.Get(ctx, key, &live); err != nil {
-		if apierrors.IsNotFound(err) {
-			return false, nil
-		}
-		return false, err
-	}
-	return deploymentReady(&live), nil
-}
-
-func statefulSetReadyByKey(ctx context.Context, c client.Client, key types.NamespacedName) (bool, error) {
-	var live appsv1.StatefulSet
-	if err := c.Get(ctx, key, &live); err != nil {
-		if apierrors.IsNotFound(err) {
-			return false, nil
-		}
-		return false, err
-	}
-	return live.Status.ReadyReplicas >= 1, nil
-}
-
-func deploymentReady(d *appsv1.Deployment) bool {
-	if d.Status.ObservedGeneration < d.Generation {
-		return false
-	}
-	want := int32(1)
-	if d.Spec.Replicas != nil {
-		want = *d.Spec.Replicas
-	}
-	return d.Status.UpdatedReplicas >= want && d.Status.ReadyReplicas >= want
-}
-
-func (r *SkquadPlatformReconciler) ensureServiceAccount(
-	ctx context.Context, p *platformv1alpha1.SkquadPlatform, name, component string,
-) error {
-	sa := &corev1.ServiceAccount{
-		ObjectMeta: metav1.ObjectMeta{Name: name, Namespace: p.Namespace},
-	}
-	_, err := controllerutil.CreateOrUpdate(ctx, r.Client, sa, func() error {
-		sa.Labels = labelsFor(p, component)
-		return controllerutil.SetControllerReference(p, sa, r.Scheme)
-	})
-	return err
-}
-
-func optionalSecretEnv(name, secretName, key string) corev1.EnvVar {
-	env := secretEnv(name, secretName, key)
-	env.ValueFrom.SecretKeyRef.Optional = ptrTo(true)
-	return env
 }
 
 func (r *SkquadPlatformReconciler) SetupWithManager(mgr ctrl.Manager) error {

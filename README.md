@@ -60,22 +60,55 @@ it installs, and reconciles squads and agents.
 ## Profiles
 
 There are two profiles. `minimal` is the smallest thing that is still a
-platform: agents work through the API, but there is no console to watch them
-from and no memory search. `standard` adds both.
+platform — the console and agents work, and it needs no NetworkPolicy
+enforcement, so it installs on any CNI, kind and minikube included.
+`standard` is the whole platform: the tool gateway, whose fence canary only
+passes on a CNI that enforces NetworkPolicy, memory search, and the
+quarantined services -- a shared browser and a terminal service, each in a
+namespace of its own that default-deny policies seal off, with an HTTP proxy
+as the browser's only way out.
 
 | Component | What it does | `minimal` | `standard` (default) |
 | --- | --- | :---: | :---: |
 | PostgreSQL | State and memory store (bundled or external) | ✓ | ✓ |
 | API server | The control plane | ✓ | ✓ |
 | LiteLLM gateway | One door to every LLM provider | ✓ | ✓ |
-| Tool gateway | MCP tools for agents | ✓ | ✓ |
-| Web console | The UI | | ✓ |
+| Web console | The UI | ✓ | ✓ |
+| Tool gateway | MCP tools for agents | | ✓ |
 | Embedder | Vector embeddings for memory search (amd64 only) | | ✓ |
+| Browser service | Shared headless browser, quarantined, egress via proxy only | | ✓ |
+| Terminal service | SSH sessions via short-lived step-ca certificates, quarantined | | ✓ |
+| HTTP proxy | The quarantine's one door to the internet | | with browser or egress |
+| Agent egress proxy | Routes agent traffic through that proxy, per-squad host lists | | after the spoof drill |
+| Kubernetes MCP server | Read-only cluster and ArgoCD access for agents | | once scoped |
 
-No profile turns on the browser service, the terminal service, the agent
-egress proxy or the scoped Kubernetes MCP server: each needs namespaces and
-policies of its own, so each has its own `spec.components.<name>.enabled`
-switch.
+Two of those hold back until you decide something only you can check:
+
+- **Agent egress** identifies each caller by its pod IP, which is only safe
+  on a CNI that stops pods from forging source addresses. Upstream's
+  `scripts/security-drills/egress_spoof_drill.sh` proves that on a live
+  cluster; the operator cannot run it for you. Record the date it passed in
+  `spec.components.agentEgress.spoofDrillPassedOn: "2026-12-21"` and the
+  standard profile turns egress on. Without that field it stays off, and
+  setting `enabled: true` without it is rejected.
+- **The Kubernetes MCP server** fails closed when its scope is empty, so it
+  installs only once `spec.components.k8sMcp.namespaces` or `.argoCDApps`
+  names what agents may touch. Its RBAC is pinned to exactly that list --
+  reads in the named namespaces, ArgoCD sync patches on the named apps only:
+
+  ```yaml
+  components:
+    k8sMcp:
+      namespaces: [staging]
+      argoCDApps: [demo-app]
+  ```
+
+The terminal service can stream session recordings to S3-compatible
+storage: set `spec.components.terminalService.recording.endpoint` (and
+`namespace`, for the NetworkPolicy), then fill in the credentials Secret
+the operator creates empty in the terminal namespace. Unset, sessions are
+not recorded. `sshEgressNetworks` lists the CIDRs sessions may SSH into;
+empty reaches nothing.
 
 ## Getting started
 
@@ -130,14 +163,23 @@ one port-forward is a complete working install -- no ingress needed.
 ### Remove it
 
 ```sh
+curl -fsSL https://raw.githubusercontent.com/skquad-ai/skquad-platform-operator/main/uninstall.sh | bash
+```
+
+This removes agents, squads, every platform, the platform namespace with its
+database volume, then the operator and the CRDs, in the order the finalizers
+need. Pass `--keep-data` to keep each platform namespace: the database volume
+and the Secret holding its password survive, and the next install into that
+namespace picks both up and keeps the data.
+
+To remove only the platform and keep the operator:
+
+```sh
 kubectl -n skquad delete skquadplatform skquad
 ```
 
-This removes the platform. The operator, the CRDs, the namespaces and the
-database volume stay. Before recreating a platform on a retained volume, read
-[#8](https://github.com/skquad-ai/skquad-platform-operator/issues/8). A full
-uninstall script is tracked in
-[#14](https://github.com/skquad-ai/skquad-platform-operator/issues/14).
+The namespace, the database volume and its password Secret stay, so
+recreating the platform finds its data again.
 
 ## Configuration
 

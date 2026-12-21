@@ -28,9 +28,11 @@ import (
 	"k8s.io/apimachinery/pkg/api/meta"
 	metav1 "k8s.io/apimachinery/pkg/apis/meta/v1"
 	"k8s.io/apimachinery/pkg/types"
+	"k8s.io/utils/ptr"
 	"sigs.k8s.io/controller-runtime/pkg/reconcile"
 
 	platformv1alpha1 "github.com/skquad-ai/skquad-platform-operator/api/v1alpha1"
+	"github.com/skquad-ai/skquad-platform-operator/internal/components/skquadoperator"
 )
 
 var _ = Describe("A platform that converges", func() {
@@ -41,6 +43,13 @@ var _ = Describe("A platform that converges", func() {
 
 	named := func(n string) types.NamespacedName {
 		return types.NamespacedName{Name: n, Namespace: "default"}
+	}
+
+	core := func() *platformv1alpha1.SkquadPlatform {
+		p := validPlatform(name)
+		p.Spec.Components.BrowserService.Enabled = ptr.To(false)
+		p.Spec.Components.TerminalService.Enabled = ptr.To(false)
+		return p
 	}
 
 	driveToReady := func(p *platformv1alpha1.SkquadPlatform) {
@@ -76,7 +85,7 @@ var _ = Describe("A platform that converges", func() {
 	})
 
 	It("reaches Ready and stops asking to be looked at again", func() {
-		driveToReady(validPlatform(name))
+		driveToReady(core())
 
 		result, err := reconcileOnce(ctx, key)
 		Expect(err).NotTo(HaveOccurred())
@@ -91,7 +100,7 @@ var _ = Describe("A platform that converges", func() {
 	})
 
 	It("gives the skquad operator bind on one role and no other", func() {
-		driveToReady(validPlatform(name))
+		driveToReady(core())
 
 		var role rbacv1.ClusterRole
 		Expect(k8sClient.Get(ctx, types.NamespacedName{
@@ -107,11 +116,11 @@ var _ = Describe("A platform that converges", func() {
 			}
 		}
 		Expect(bindRule).NotTo(BeNil(), "it binds the workspace role into squad namespaces")
-		Expect(bindRule.ResourceNames).To(ConsistOf(agentWorkspaceExecRole))
+		Expect(bindRule.ResourceNames).To(ConsistOf(skquadoperator.AgentWorkspaceExecRole))
 	})
 
 	It("lets the skquad operator manage the squad quota", func() {
-		driveToReady(validPlatform(name))
+		driveToReady(core())
 
 		var role rbacv1.ClusterRole
 		Expect(k8sClient.Get(ctx, types.NamespacedName{
@@ -128,7 +137,7 @@ var _ = Describe("A platform that converges", func() {
 					Expect(rule.Verbs).To(ConsistOf("create"))
 					create = true
 				} else {
-					Expect(rule.ResourceNames).To(ConsistOf(squadQuotaName))
+					Expect(rule.ResourceNames).To(ConsistOf(skquadoperator.SquadQuotaName))
 					Expect(rule.Verbs).To(ConsistOf("get", "patch", "update", "delete"))
 					named = true
 				}
@@ -139,7 +148,7 @@ var _ = Describe("A platform that converges", func() {
 	})
 
 	It("drops back out of Ready when a component stops being ready", func() {
-		driveToReady(validPlatform(name))
+		driveToReady(core())
 		_, err := reconcileOnce(ctx, key)
 		Expect(err).NotTo(HaveOccurred())
 
@@ -160,7 +169,7 @@ var _ = Describe("A platform that converges", func() {
 	})
 
 	It("removes both cluster-scoped bindings when the platform goes", func() {
-		driveToReady(validPlatform(name))
+		driveToReady(core())
 
 		for _, n := range []string{"default:" + name + "-api-server", "default:" + name + "-operator"} {
 			var binding rbacv1.ClusterRoleBinding
@@ -176,12 +185,12 @@ var _ = Describe("A platform that converges", func() {
 		}
 
 		var shared rbacv1.ClusterRole
-		err := k8sClient.Get(ctx, types.NamespacedName{Name: agentWorkspaceExecRole}, &shared)
+		err := k8sClient.Get(ctx, types.NamespacedName{Name: skquadoperator.AgentWorkspaceExecRole}, &shared)
 		Expect(errors.IsNotFound(err)).To(BeTrue(), "the last platform takes the shared workspace role with it")
 	})
 
 	It("keeps the shared workspace role while another platform uses it", func() {
-		driveToReady(validPlatform(name))
+		driveToReady(core())
 
 		other := validPlatform("extras-other")
 		Expect(k8sClient.Create(ctx, other)).To(Succeed())
@@ -192,15 +201,15 @@ var _ = Describe("A platform that converges", func() {
 		deletePlatform(ctx, key)
 
 		var shared rbacv1.ClusterRole
-		Expect(k8sClient.Get(ctx, types.NamespacedName{Name: agentWorkspaceExecRole}, &shared)).To(Succeed())
+		Expect(k8sClient.Get(ctx, types.NamespacedName{Name: skquadoperator.AgentWorkspaceExecRole}, &shared)).To(Succeed())
 
 		deletePlatform(ctx, otherKey)
-		err = k8sClient.Get(ctx, types.NamespacedName{Name: agentWorkspaceExecRole}, &shared)
+		err = k8sClient.Get(ctx, types.NamespacedName{Name: skquadoperator.AgentWorkspaceExecRole}, &shared)
 		Expect(errors.IsNotFound(err)).To(BeTrue())
 	})
 
 	It("converges from a half-finished install", func() {
-		Expect(k8sClient.Create(ctx, validPlatform(name))).To(Succeed())
+		Expect(k8sClient.Create(ctx, core())).To(Succeed())
 		_, err := reconcileOnce(ctx, key)
 		Expect(err).NotTo(HaveOccurred())
 

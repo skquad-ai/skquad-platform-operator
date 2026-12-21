@@ -29,9 +29,12 @@ import (
 	"k8s.io/apimachinery/pkg/api/resource"
 	metav1 "k8s.io/apimachinery/pkg/apis/meta/v1"
 	"k8s.io/apimachinery/pkg/types"
+	"k8s.io/utils/ptr"
 	"sigs.k8s.io/controller-runtime/pkg/reconcile"
 
 	platformv1alpha1 "github.com/skquad-ai/skquad-platform-operator/api/v1alpha1"
+	"github.com/skquad-ai/skquad-platform-operator/internal/components/llmgateway"
+	"github.com/skquad-ai/skquad-platform-operator/internal/platform"
 )
 
 // validPlatform is the smallest spec the CRD accepts. Anything less is
@@ -105,11 +108,11 @@ var _ = Describe("SkquadPlatform Controller", func() {
 			// a ready replica and the gate must not open.
 			Expect(result.RequeueAfter).To(Equal(requeueWhilePending))
 
-			var platform platformv1alpha1.SkquadPlatform
-			Expect(k8sClient.Get(ctx, key, &platform)).To(Succeed())
-			Expect(platform.Status.Phase).To(Equal(platformv1alpha1.PhaseDatabase))
-			Expect(platform.Status.ComponentsReady).To(Equal("0/1"))
-			Expect(platform.Status.ObservedGeneration).To(Equal(platform.Generation))
+			var plat platformv1alpha1.SkquadPlatform
+			Expect(k8sClient.Get(ctx, key, &plat)).To(Succeed())
+			Expect(plat.Status.Phase).To(Equal(platformv1alpha1.PhaseDatabase))
+			Expect(plat.Status.ComponentsReady).To(Equal("0/1"))
+			Expect(plat.Status.ObservedGeneration).To(Equal(plat.Generation))
 		})
 
 		It("leaves the credentials secret unowned so it outlives the platform", func() {
@@ -161,9 +164,9 @@ var _ = Describe("SkquadPlatform Controller", func() {
 			err = k8sClient.Get(ctx, pgKey, &secret)
 			Expect(errors.IsNotFound(err)).To(BeTrue())
 
-			var platform platformv1alpha1.SkquadPlatform
-			Expect(k8sClient.Get(ctx, key, &platform)).To(Succeed())
-			degraded := meta.FindStatusCondition(platform.Status.Conditions, platformv1alpha1.ConditionDegraded)
+			var plat platformv1alpha1.SkquadPlatform
+			Expect(k8sClient.Get(ctx, key, &plat)).To(Succeed())
+			degraded := meta.FindStatusCondition(plat.Status.Conditions, platformv1alpha1.ConditionDegraded)
 			Expect(degraded).NotTo(BeNil())
 			Expect(degraded.Status).To(Equal(metav1.ConditionTrue))
 			Expect(degraded.Reason).To(Equal("OrphanedDatabaseVolume"))
@@ -202,12 +205,12 @@ var _ = Describe("SkquadPlatform Controller", func() {
 		})
 
 		It("waits for the referenced secret rather than creating a postgres", func() {
-			platform := validPlatform(resourceName)
-			platform.Spec.Database = platformv1alpha1.DatabaseSpec{
+			plat := validPlatform(resourceName)
+			plat.Spec.Database = platformv1alpha1.DatabaseSpec{
 				Mode:     platformv1alpha1.DatabaseExternal,
 				External: &platformv1alpha1.SecretKeyRef{Name: "external-db", Key: "url"},
 			}
-			Expect(k8sClient.Create(ctx, platform)).To(Succeed())
+			Expect(k8sClient.Create(ctx, plat)).To(Succeed())
 
 			_, err := reconcileOnce(ctx, key)
 			Expect(err).NotTo(HaveOccurred())
@@ -274,7 +277,7 @@ var _ = Describe("SkquadPlatform Controller", func() {
 			// liveness probe would kill it mid-migration.
 			Expect(gateway.Spec.Template.Spec.Containers[0].StartupProbe).NotTo(BeNil())
 			// It never calls the Kubernetes API.
-			Expect(gateway.Spec.Template.Spec.AutomountServiceAccountToken).To(Equal(ptrTo(false)))
+			Expect(gateway.Spec.Template.Spec.AutomountServiceAccountToken).To(Equal(ptr.To(false)))
 
 			var api appsv1.Deployment
 			Expect(k8sClient.Get(ctx, apiKey, &api)).To(Succeed())
@@ -296,7 +299,7 @@ var _ = Describe("SkquadPlatform Controller", func() {
 			Expect(k8sClient.Get(ctx, types.NamespacedName{
 				Name: resourceName + "-postgres", Namespace: "default",
 			}, &secret)).To(Succeed())
-			Expect(string(secret.Data[litellmURLKey])).To(ContainSubstring("schema=litellm"))
+			Expect(string(secret.Data[platform.LitellmURLKey])).To(ContainSubstring("schema=litellm"))
 			Expect(string(secret.Data["url"])).NotTo(ContainSubstring("schema="))
 		})
 
@@ -312,7 +315,7 @@ var _ = Describe("SkquadPlatform Controller", func() {
 
 			var second corev1.Secret
 			Expect(k8sClient.Get(ctx, gwKey, &second)).To(Succeed())
-			Expect(second.Data[llmGatewayMasterKeyID]).To(Equal(first.Data[llmGatewayMasterKeyID]))
+			Expect(second.Data[platform.LlmGatewayMasterKeyID]).To(Equal(first.Data[platform.LlmGatewayMasterKeyID]))
 		})
 
 		It("issues a master key on a fresh install even though the volume exists", func() {
@@ -344,7 +347,7 @@ var _ = Describe("SkquadPlatform Controller", func() {
 			pgName := types.NamespacedName{Name: resourceName + "-postgres", Namespace: "default"}
 			var pg corev1.Secret
 			Expect(k8sClient.Get(ctx, pgName, &pg)).To(Succeed())
-			delete(pg.Annotations, gatewayKeyIssuedAnnotation)
+			delete(pg.Annotations, llmgateway.KeyIssuedAnnotation)
 			Expect(k8sClient.Update(ctx, &pg)).To(Succeed())
 
 			_, err := reconcileOnce(ctx, key)
@@ -424,19 +427,19 @@ func markPostgresReady(ctx context.Context, platformName string) {
 // the finalizer clears, leaving nothing for the next spec to trip over.
 func deletePlatform(ctx context.Context, key types.NamespacedName) {
 	GinkgoHelper()
-	var platform platformv1alpha1.SkquadPlatform
-	if err := k8sClient.Get(ctx, key, &platform); errors.IsNotFound(err) {
+	var plat platformv1alpha1.SkquadPlatform
+	if err := k8sClient.Get(ctx, key, &plat); errors.IsNotFound(err) {
 		return
 	} else {
 		Expect(err).NotTo(HaveOccurred())
 	}
-	Expect(k8sClient.Delete(ctx, &platform)).To(Succeed())
+	Expect(k8sClient.Delete(ctx, &plat)).To(Succeed())
 
 	_, err := reconcileOnce(ctx, key)
 	Expect(err).NotTo(HaveOccurred())
 
 	Eventually(func() bool {
-		return errors.IsNotFound(k8sClient.Get(ctx, key, &platform))
+		return errors.IsNotFound(k8sClient.Get(ctx, key, &plat))
 	}).Should(BeTrue(), "the finalizer must release the platform")
 }
 

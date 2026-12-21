@@ -14,11 +14,12 @@ See the License for the specific language governing permissions and
 limitations under the License.
 */
 
-package controller
+package platform_test
 
 import (
 	. "github.com/onsi/ginkgo/v2"
 	. "github.com/onsi/gomega"
+	"github.com/skquad-ai/skquad-platform-operator/internal/platform"
 	corev1 "k8s.io/api/core/v1"
 )
 
@@ -38,15 +39,15 @@ var _ = Describe("Pull policy", func() {
 			"ghcr.io/skquad-ai/skquad-api-server@sha256:0ca8c7787caa95832cf5259e54c945f7a44f6bfa2f674be456328c54cf164431",
 		}
 		for _, image := range always {
-			Expect(pullPolicy(image)).To(Equal(corev1.PullAlways), image)
+			Expect(platform.PullPolicy(image)).To(Equal(corev1.PullAlways), image)
 		}
 		for _, image := range ifNotPresent {
-			Expect(pullPolicy(image)).To(Equal(corev1.PullIfNotPresent), image)
+			Expect(platform.PullPolicy(image)).To(Equal(corev1.PullIfNotPresent), image)
 		}
 	})
 
 	It("keeps a registry with a port from looking like a tag", func() {
-		Expect(pullPolicy("registry.local:5000/skquad-api-server")).To(Equal(corev1.PullAlways))
-		Expect(pullPolicy("registry.local:5000/skquad-api-server:0.2.715")).To(Equal(corev1.PullIfNotPresent))
+		Expect(platform.PullPolicy("registry.local:5000/skquad-api-server")).To(Equal(corev1.PullAlways))
+		Expect(platform.PullPolicy("registry.local:5000/skquad-api-server:0.2.715")).To(Equal(corev1.PullIfNotPresent))
 	})
 })

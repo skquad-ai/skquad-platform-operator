@@ -14,7 +14,7 @@ See the License for the specific language governing permissions and
 limitations under the License.
 */
 
-package controller
+package llmgateway
 
 import (
 	"context"
@@ -27,16 +27,16 @@ import (
 	metav1 "k8s.io/apimachinery/pkg/apis/meta/v1"
 	"k8s.io/apimachinery/pkg/types"
 	"k8s.io/apimachinery/pkg/util/intstr"
+	"k8s.io/utils/ptr"
 	"sigs.k8s.io/controller-runtime/pkg/client"
 	"sigs.k8s.io/controller-runtime/pkg/controller/controllerutil"
 
 	platformv1alpha1 "github.com/skquad-ai/skquad-platform-operator/api/v1alpha1"
+	"github.com/skquad-ai/skquad-platform-operator/internal/components"
+	"github.com/skquad-ai/skquad-platform-operator/internal/platform"
 )
 
 const (
-	llmGatewayPort        = 4000
-	llmGatewayMasterKeyID = "master-key"
-
 	llmGatewayMigrationDir = "/tmp/litellm-migrations"
 )
 
@@ -54,9 +54,9 @@ litellm_settings:
 
 var ErrOrphanedGatewayCredentials = errors.New("llm gateway master key secret is gone but its database remains")
 
-const gatewayKeyIssuedAnnotation = "platform.skquad.ai/llm-gateway-key-issued"
+const KeyIssuedAnnotation = "platform.skquad.ai/llm-gateway-key-issued"
 
-func (r *SkquadPlatformReconciler) reconcileLlmGateway(
+func (r reconciler) reconcileLlmGateway(
 	ctx context.Context, p *platformv1alpha1.SkquadPlatform,
 ) (bool, error) {
 	if p.Spec.Database.Mode == platformv1alpha1.DatabaseBundled {
@@ -76,25 +76,14 @@ func (r *SkquadPlatformReconciler) reconcileLlmGateway(
 	return r.ensureLlmGatewayDeployment(ctx, p)
 }
 
-func masterKeySecretRef(p *platformv1alpha1.SkquadPlatform) (name, key string) {
-	if ref := p.Spec.Components.LlmGateway.MasterKeySecret; ref != nil {
-		k := ref.Key
-		if k == "" {
-			k = llmGatewayMasterKeyID
-		}
-		return ref.Name, k
-	}
-	return llmGatewaySecretName(p), llmGatewayMasterKeyID
-}
-
-func (r *SkquadPlatformReconciler) ensureLlmGatewaySecret(
+func (r reconciler) ensureLlmGatewaySecret(
 	ctx context.Context, p *platformv1alpha1.SkquadPlatform,
 ) error {
 	if p.Spec.Components.LlmGateway.MasterKeySecret != nil {
 		return nil
 	}
 
-	key := types.NamespacedName{Name: llmGatewaySecretName(p), Namespace: p.Namespace}
+	key := types.NamespacedName{Name: platform.LlmGatewaySecretName(p), Namespace: p.Namespace}
 	var existing corev1.Secret
 	err := r.Get(ctx, key, &existing)
 	if err == nil {
@@ -112,7 +101,7 @@ func (r *SkquadPlatformReconciler) ensureLlmGatewaySecret(
 		return ErrOrphanedGatewayCredentials
 	}
 
-	generated, err := randomPassword()
+	generated, err := components.RandomPassword()
 	if err != nil {
 		return err
 	}
@@ -120,10 +109,10 @@ func (r *SkquadPlatformReconciler) ensureLlmGatewaySecret(
 		ObjectMeta: metav1.ObjectMeta{
 			Name:      key.Name,
 			Namespace: key.Namespace,
-			Labels:    labelsFor(p, ComponentLlmGateway),
+			Labels:    platform.LabelsFor(p, platform.ComponentLlmGateway),
 		},
 		Type:       corev1.SecretTypeOpaque,
-		StringData: map[string]string{llmGatewayMasterKeyID: "sk-" + generated},
+		StringData: map[string]string{platform.LlmGatewayMasterKeyID: "sk-" + generated},
 	}
 	if err := r.Create(ctx, secret); err != nil {
 		return err
@@ -131,78 +120,78 @@ func (r *SkquadPlatformReconciler) ensureLlmGatewaySecret(
 	return r.markGatewayKeyIssued(ctx, p)
 }
 
-func (r *SkquadPlatformReconciler) gatewayKeyWasIssued(
+func (r reconciler) gatewayKeyWasIssued(
 	ctx context.Context, p *platformv1alpha1.SkquadPlatform,
 ) (bool, error) {
 	if p.Spec.Database.Mode != platformv1alpha1.DatabaseBundled {
 		return false, nil
 	}
 	var secret corev1.Secret
-	err := r.Get(ctx, types.NamespacedName{Name: postgresSecretName(p), Namespace: p.Namespace}, &secret)
+	err := r.Get(ctx, types.NamespacedName{Name: platform.PostgresSecretName(p), Namespace: p.Namespace}, &secret)
 	if apierrors.IsNotFound(err) {
 		return false, nil
 	}
 	if err != nil {
 		return false, err
 	}
-	return secret.Annotations[gatewayKeyIssuedAnnotation] == "true", nil
+	return secret.Annotations[KeyIssuedAnnotation] == "true", nil
 }
 
-func (r *SkquadPlatformReconciler) markGatewayKeyIssued(
+func (r reconciler) markGatewayKeyIssued(
 	ctx context.Context, p *platformv1alpha1.SkquadPlatform,
 ) error {
 	if p.Spec.Database.Mode != platformv1alpha1.DatabaseBundled {
 		return nil
 	}
 	var secret corev1.Secret
-	key := types.NamespacedName{Name: postgresSecretName(p), Namespace: p.Namespace}
+	key := types.NamespacedName{Name: platform.PostgresSecretName(p), Namespace: p.Namespace}
 	if err := r.Get(ctx, key, &secret); err != nil {
 		return err
 	}
-	if secret.Annotations[gatewayKeyIssuedAnnotation] == "true" {
+	if secret.Annotations[KeyIssuedAnnotation] == "true" {
 		return nil
 	}
 	patched := secret.DeepCopy()
 	if patched.Annotations == nil {
 		patched.Annotations = map[string]string{}
 	}
-	patched.Annotations[gatewayKeyIssuedAnnotation] = "true"
+	patched.Annotations[KeyIssuedAnnotation] = "true"
 	return r.Patch(ctx, patched, client.MergeFrom(&secret))
 }
 
-func (r *SkquadPlatformReconciler) ensureLlmGatewayConfig(
+func (r reconciler) ensureLlmGatewayConfig(
 	ctx context.Context, p *platformv1alpha1.SkquadPlatform,
 ) error {
 	cm := &corev1.ConfigMap{
 		ObjectMeta: metav1.ObjectMeta{
-			Name:      llmGatewayName(p),
+			Name:      platform.LlmGatewayName(p),
 			Namespace: p.Namespace,
 		},
 	}
 	_, err := controllerutil.CreateOrUpdate(ctx, r.Client, cm, func() error {
-		cm.Labels = labelsFor(p, ComponentLlmGateway)
+		cm.Labels = platform.LabelsFor(p, platform.ComponentLlmGateway)
 		cm.Data = map[string]string{"config.yaml": llmGatewayConfig}
 		return controllerutil.SetControllerReference(p, cm, r.Scheme)
 	})
 	return err
 }
 
-func (r *SkquadPlatformReconciler) ensureLlmGatewayService(
+func (r reconciler) ensureLlmGatewayService(
 	ctx context.Context, p *platformv1alpha1.SkquadPlatform,
 ) error {
 	svc := &corev1.Service{
 		ObjectMeta: metav1.ObjectMeta{
-			Name:      llmGatewayName(p),
+			Name:      platform.LlmGatewayName(p),
 			Namespace: p.Namespace,
 		},
 	}
 	_, err := controllerutil.CreateOrUpdate(ctx, r.Client, svc, func() error {
-		svc.Labels = labelsFor(p, ComponentLlmGateway)
+		svc.Labels = platform.LabelsFor(p, platform.ComponentLlmGateway)
 		svc.Spec.Type = corev1.ServiceTypeClusterIP
-		svc.Spec.Selector = selectorFor(p, ComponentLlmGateway)
+		svc.Spec.Selector = platform.SelectorFor(p, platform.ComponentLlmGateway)
 		svc.Spec.Ports = []corev1.ServicePort{{
 			Name:       "http",
-			Port:       llmGatewayPort,
+			Port:       platform.LlmGatewayPort,
 			TargetPort: intstr.FromString("http"),
 			Protocol:   corev1.ProtocolTCP,
 		}}
@@ -211,75 +200,75 @@ func (r *SkquadPlatformReconciler) ensureLlmGatewayService(
 	return err
 }
 
-func (r *SkquadPlatformReconciler) ensureLlmGatewayDeployment(
+func (r reconciler) ensureLlmGatewayDeployment(
 	ctx context.Context, p *platformv1alpha1.SkquadPlatform,
 ) (bool, error) {
 	spec := p.Spec.Components.LlmGateway
-	masterKeyName, masterKeyKey := masterKeySecretRef(p)
-	dbName, dbKey := llmGatewayDatabaseRef(p)
+	masterKeyName, masterKeyKey := platform.MasterKeySecretRef(p)
+	dbName, dbKey := platform.LlmGatewayDatabaseRef(p)
 
 	dep := &appsv1.Deployment{
 		ObjectMeta: metav1.ObjectMeta{
-			Name:      llmGatewayName(p),
+			Name:      platform.LlmGatewayName(p),
 			Namespace: p.Namespace,
 		},
 	}
 	_, err := controllerutil.CreateOrUpdate(ctx, r.Client, dep, func() error {
-		dep.Labels = labelsFor(p, ComponentLlmGateway)
-		dep.Spec.Replicas = replicasOrOne(spec.Replicas)
-		dep.Spec.Selector = &metav1.LabelSelector{MatchLabels: selectorFor(p, ComponentLlmGateway)}
-		dep.Spec.Template.Labels = labelsFor(p, ComponentLlmGateway)
-		dep.Spec.Template.Spec.AutomountServiceAccountToken = ptrTo(false)
+		dep.Labels = platform.LabelsFor(p, platform.ComponentLlmGateway)
+		dep.Spec.Replicas = components.ReplicasOrOne(spec.Replicas)
+		dep.Spec.Selector = &metav1.LabelSelector{MatchLabels: platform.SelectorFor(p, platform.ComponentLlmGateway)}
+		dep.Spec.Template.Labels = platform.LabelsFor(p, platform.ComponentLlmGateway)
+		dep.Spec.Template.Spec.AutomountServiceAccountToken = ptr.To(false)
 		dep.Spec.Template.Spec.NodeSelector = spec.NodeSelector
 		dep.Spec.Template.Spec.Tolerations = spec.Tolerations
 		dep.Spec.Template.Spec.Volumes = []corev1.Volume{{
 			Name: "config",
 			VolumeSource: corev1.VolumeSource{
 				ConfigMap: &corev1.ConfigMapVolumeSource{
-					LocalObjectReference: corev1.LocalObjectReference{Name: llmGatewayName(p)},
+					LocalObjectReference: corev1.LocalObjectReference{Name: platform.LlmGatewayName(p)},
 				},
 			},
 		}}
 		dep.Spec.Template.Spec.Containers = []corev1.Container{{
 			Name:            "llm-gateway",
-			Image:           componentImage(p, repoLlmGateway, spec.ComponentSpec),
-			ImagePullPolicy: pullPolicy(componentImage(p, repoLlmGateway, spec.ComponentSpec)),
+			Image:           platform.ComponentImage(p, platform.RepoLlmGateway, spec.ComponentSpec),
+			ImagePullPolicy: platform.PullPolicy(platform.ComponentImage(p, platform.RepoLlmGateway, spec.ComponentSpec)),
 			Args: []string{
 				"--config", "/etc/skquad/llm-gateway/config.yaml",
-				"--port", fmt.Sprint(llmGatewayPort),
+				"--port", fmt.Sprint(platform.LlmGatewayPort),
 			},
 			Ports: []corev1.ContainerPort{{
 				Name:          "http",
-				ContainerPort: llmGatewayPort,
+				ContainerPort: platform.LlmGatewayPort,
 				Protocol:      corev1.ProtocolTCP,
 			}},
 			Env: []corev1.EnvVar{
-				secretEnv("LITELLM_MASTER_KEY", masterKeyName, masterKeyKey),
-				secretEnv("SKQUAD_GATEWAY_CALLBACK_TOKEN", masterKeyName, masterKeyKey),
-				secretEnv("DATABASE_URL", dbName, dbKey),
+				components.SecretEnv("LITELLM_MASTER_KEY", masterKeyName, masterKeyKey),
+				components.SecretEnv("SKQUAD_GATEWAY_CALLBACK_TOKEN", masterKeyName, masterKeyKey),
+				components.SecretEnv("DATABASE_URL", dbName, dbKey),
 				{Name: "LITELLM_MIGRATION_DIR", Value: llmGatewayMigrationDir},
-				{Name: envControlPlaneURL, Value: apiServerURL(p)},
+				{Name: platform.EnvControlPlaneURL, Value: platform.ApiServerURL(p)},
 			},
 			VolumeMounts: []corev1.VolumeMount{{
 				Name:      "config",
 				MountPath: "/etc/skquad/llm-gateway",
 				ReadOnly:  true,
 			}},
-			Resources: withMemoryDefaults(spec.Resources, "256Mi", "1Gi"),
+			Resources: platform.WithMemoryDefaults(spec.Resources, "512Mi", "2Gi"),
 			StartupProbe: &corev1.Probe{
-				ProbeHandler:     httpProbe("/health/liveliness", "http"),
+				ProbeHandler:     components.HTTPProbe("/health/liveliness", "http"),
 				FailureThreshold: 60,
 				PeriodSeconds:    10,
 				TimeoutSeconds:   2,
 			},
 			LivenessProbe: &corev1.Probe{
-				ProbeHandler:     httpProbe("/health/liveliness", "http"),
+				ProbeHandler:     components.HTTPProbe("/health/liveliness", "http"),
 				FailureThreshold: 3,
 				PeriodSeconds:    10,
 				TimeoutSeconds:   2,
 			},
 			ReadinessProbe: &corev1.Probe{
-				ProbeHandler:     httpProbe("/health/readiness", "http"),
+				ProbeHandler:     components.HTTPProbe("/health/readiness", "http"),
 				FailureThreshold: 3,
 				PeriodSeconds:    10,
 				TimeoutSeconds:   2,
@@ -291,9 +280,28 @@ func (r *SkquadPlatformReconciler) ensureLlmGatewayDeployment(
 		return false, err
 	}
 
-	return deploymentReadyByKey(ctx, r.Client, client.ObjectKeyFromObject(dep))
+	return components.DeploymentReadyByKey(ctx, r.Client, client.ObjectKeyFromObject(dep))
 }
 
-func llmGatewayURL(p *platformv1alpha1.SkquadPlatform) string {
-	return fmt.Sprintf("http://%s.%s.svc.cluster.local:%d", llmGatewayName(p), p.Namespace, llmGatewayPort)
+func (r reconciler) ensureLitellmURL(
+	ctx context.Context, p *platformv1alpha1.SkquadPlatform,
+) error {
+	key := types.NamespacedName{Name: platform.PostgresSecretName(p), Namespace: p.Namespace}
+	var secret corev1.Secret
+	if err := r.Get(ctx, key, &secret); err != nil {
+		return err
+	}
+	if _, ok := secret.Data[platform.LitellmURLKey]; ok {
+		return nil
+	}
+	password, ok := secret.Data["password"]
+	if !ok {
+		return fmt.Errorf("secret %s has no password key", key.Name)
+	}
+	patched := secret.DeepCopy()
+	if patched.StringData == nil {
+		patched.StringData = map[string]string{}
+	}
+	patched.StringData[platform.LitellmURLKey] = platform.LitellmURL(p, string(password))
+	return r.Patch(ctx, patched, client.MergeFrom(&secret))
 }

@@ -25,10 +25,13 @@ import (
 	corev1 "k8s.io/api/core/v1"
 	networkingv1 "k8s.io/api/networking/v1"
 	"k8s.io/apimachinery/pkg/api/errors"
+	"k8s.io/apimachinery/pkg/api/meta"
 	metav1 "k8s.io/apimachinery/pkg/apis/meta/v1"
 	"k8s.io/apimachinery/pkg/types"
+	"k8s.io/utils/ptr"
 
 	platformv1alpha1 "github.com/skquad-ai/skquad-platform-operator/api/v1alpha1"
+	"github.com/skquad-ai/skquad-platform-operator/internal/components/toolplane"
 )
 
 // markDeploymentReady fakes what a kubelet would do, so a phase gated on a
@@ -146,7 +149,7 @@ var _ = Describe("Tool plane", func() {
 			Expect(projected.Audience).To(Equal(name + "-api-server.default.svc/internal"))
 
 			// It must not get an ordinary API token as well.
-			Expect(dep.Spec.Template.Spec.AutomountServiceAccountToken).To(Equal(ptrTo(false)))
+			Expect(dep.Spec.Template.Spec.AutomountServiceAccountToken).To(Equal(ptr.To(false)))
 		})
 
 		It("tells the api-server which ServiceAccount may act as the gateway", func() {
@@ -228,6 +231,149 @@ var _ = Describe("Tool plane", func() {
 			// own; it just refuses to move on.
 			Expect(stored.Status.Phase).To(Equal(platformv1alpha1.PhaseToolPlane))
 			Expect(stored.Status.ComponentsReady).To(Equal("3/5"))
+		})
+	})
+
+	Context("When the canary cannot pass", func() {
+		const name = "tp-canary"
+
+		key := types.NamespacedName{Name: name, Namespace: "default"}
+
+		BeforeEach(func() {
+			Expect(k8sClient.Create(ctx, validPlatform(name))).To(Succeed())
+			_, err := reconcileOnce(ctx, key)
+			Expect(err).NotTo(HaveOccurred())
+			markPostgresReady(ctx, name)
+			_, err = reconcileOnce(ctx, key)
+			Expect(err).NotTo(HaveOccurred())
+			markDeploymentReady(ctx, name+"-api-server")
+			markDeploymentReady(ctx, name+"-llm-gateway")
+			_, err = reconcileOnce(ctx, key)
+			Expect(err).NotTo(HaveOccurred())
+		})
+
+		AfterEach(func() {
+			deletePlatform(ctx, key)
+			for _, n := range []string{name + "-postgres", name + "-llm-gateway", name + "-tool-gateway"} {
+				_ = k8sClient.Delete(ctx, &corev1.Secret{
+					ObjectMeta: metav1.ObjectMeta{Name: n, Namespace: "default"},
+				})
+			}
+		})
+
+		It("stays patient while the canary is young", func() {
+			_, err := reconcileOnce(ctx, key)
+			Expect(err).NotTo(HaveOccurred())
+
+			var p platformv1alpha1.SkquadPlatform
+			Expect(k8sClient.Get(ctx, key, &p)).To(Succeed())
+			Expect(p.Status.Phase).To(Equal(platformv1alpha1.PhaseToolPlane))
+			degraded := meta.FindStatusCondition(p.Status.Conditions, platformv1alpha1.ConditionDegraded)
+			Expect(degraded).NotTo(BeNil())
+			Expect(degraded.Status).To(Equal(metav1.ConditionFalse))
+		})
+
+		It("names the likely cause once the canary has had its chance", func() {
+			old := toolplane.CanaryPatience
+			toolplane.CanaryPatience = 0
+			defer func() { toolplane.CanaryPatience = old }()
+
+			_, err := reconcileOnce(ctx, key)
+			Expect(err).NotTo(HaveOccurred())
+
+			var p platformv1alpha1.SkquadPlatform
+			Expect(k8sClient.Get(ctx, key, &p)).To(Succeed())
+			Expect(p.Status.Phase).To(Equal(platformv1alpha1.PhaseToolPlane))
+			degraded := meta.FindStatusCondition(p.Status.Conditions, platformv1alpha1.ConditionDegraded)
+			Expect(degraded).NotTo(BeNil())
+			Expect(degraded.Status).To(Equal(metav1.ConditionTrue))
+			Expect(degraded.Reason).To(Equal("FenceCanaryNotPassing"))
+			Expect(degraded.Message).To(ContainSubstring("NetworkPolicy"))
+
+			markDeploymentReady(ctx, name+"-tool-gateway")
+			markDeploymentReady(ctx, name+"-fence-canary")
+			_, err = reconcileOnce(ctx, key)
+			Expect(err).NotTo(HaveOccurred())
+
+			Expect(k8sClient.Get(ctx, key, &p)).To(Succeed())
+			degraded = meta.FindStatusCondition(p.Status.Conditions, platformv1alpha1.ConditionDegraded)
+			Expect(degraded.Status).To(Equal(metav1.ConditionFalse))
+		})
+	})
+
+	Context("At the minimal profile", func() {
+		const name = "tp-min"
+
+		key := types.NamespacedName{Name: name, Namespace: "default"}
+
+		named := func(n string) types.NamespacedName {
+			return types.NamespacedName{Name: n, Namespace: "default"}
+		}
+
+		march := func() {
+			_, err := reconcileOnce(ctx, key)
+			Expect(err).NotTo(HaveOccurred())
+			markPostgresReady(ctx, name)
+			_, err = reconcileOnce(ctx, key)
+			Expect(err).NotTo(HaveOccurred())
+			markDeploymentReady(ctx, name+"-api-server")
+			markDeploymentReady(ctx, name+"-llm-gateway")
+			_, err = reconcileOnce(ctx, key)
+			Expect(err).NotTo(HaveOccurred())
+		}
+
+		AfterEach(func() {
+			deletePlatform(ctx, key)
+			for _, n := range []string{name + "-postgres", name + "-llm-gateway", name + "-tool-gateway"} {
+				_ = k8sClient.Delete(ctx, &corev1.Secret{
+					ObjectMeta: metav1.ObjectMeta{Name: n, Namespace: "default"},
+				})
+			}
+		})
+
+		It("skips the tool plane and still brings the console", func() {
+			p := validPlatform(name)
+			p.Spec.Profile = platformv1alpha1.ProfileMinimal
+			Expect(k8sClient.Create(ctx, p)).To(Succeed())
+			march()
+
+			var web appsv1.Deployment
+			Expect(k8sClient.Get(ctx, named(name+"-web"), &web)).To(Succeed())
+			err := k8sClient.Get(ctx, named(name+"-tool-gateway"), &appsv1.Deployment{})
+			Expect(errors.IsNotFound(err)).To(BeTrue())
+
+			var api appsv1.Deployment
+			Expect(k8sClient.Get(ctx, named(name+"-api-server"), &api)).To(Succeed())
+			_, hasURL := envValue(api.Spec.Template.Spec.Containers[0].Env, "SKQUAD_TOOL_GATEWAY_URL")
+			Expect(hasURL).To(BeFalse())
+		})
+
+		It("tears the tool plane down when the profile drops to minimal", func() {
+			Expect(k8sClient.Create(ctx, validPlatform(name))).To(Succeed())
+			march()
+
+			var gw appsv1.Deployment
+			Expect(k8sClient.Get(ctx, named(name+"-tool-gateway"), &gw)).To(Succeed())
+
+			var p platformv1alpha1.SkquadPlatform
+			Expect(k8sClient.Get(ctx, key, &p)).To(Succeed())
+			p.Spec.Profile = platformv1alpha1.ProfileMinimal
+			Expect(k8sClient.Update(ctx, &p)).To(Succeed())
+			_, err := reconcileOnce(ctx, key)
+			Expect(err).NotTo(HaveOccurred())
+			markDeploymentReady(ctx, name+"-api-server")
+			markDeploymentReady(ctx, name+"-llm-gateway")
+			_, err = reconcileOnce(ctx, key)
+			Expect(err).NotTo(HaveOccurred())
+
+			for _, n := range []string{name + "-tool-gateway", name + "-fence-canary"} {
+				err := k8sClient.Get(ctx, named(n), &appsv1.Deployment{})
+				Expect(errors.IsNotFound(err)).To(BeTrue(), n)
+			}
+			for _, n := range []string{name + "-tool-gateway-ingress", name + "-tool-gateway-egress", name + "-fence-canary-ingress"} {
+				err := k8sClient.Get(ctx, named(n), &networkingv1.NetworkPolicy{})
+				Expect(errors.IsNotFound(err)).To(BeTrue(), n)
+			}
 		})
 	})
 

@@ -19,6 +19,7 @@ package controller
 import (
 	. "github.com/onsi/ginkgo/v2"
 	. "github.com/onsi/gomega"
+	"github.com/skquad-ai/skquad-platform-operator/internal/platform"
 	appsv1 "k8s.io/api/apps/v1"
 	corev1 "k8s.io/api/core/v1"
 	"k8s.io/apimachinery/pkg/api/resource"
@@ -28,17 +29,17 @@ import (
 
 var _ = Describe("Memory defaults", func() {
 	It("fills only what the spec leaves open", func() {
-		got := withMemoryDefaults(corev1.ResourceRequirements{}, "128Mi", "512Mi")
+		got := platform.WithMemoryDefaults(corev1.ResourceRequirements{}, "128Mi", "512Mi")
 		Expect(got.Requests).To(HaveKeyWithValue(corev1.ResourceMemory, resource.MustParse("128Mi")))
 		Expect(got.Limits).To(HaveKeyWithValue(corev1.ResourceMemory, resource.MustParse("512Mi")))
 
-		got = withMemoryDefaults(corev1.ResourceRequirements{
+		got = platform.WithMemoryDefaults(corev1.ResourceRequirements{
 			Requests: corev1.ResourceList{corev1.ResourceMemory: resource.MustParse("256Mi")},
 		}, "128Mi", "512Mi")
 		Expect(got.Requests).To(HaveKeyWithValue(corev1.ResourceMemory, resource.MustParse("256Mi")))
 		Expect(got.Limits).To(HaveKeyWithValue(corev1.ResourceMemory, resource.MustParse("512Mi")))
 
-		got = withMemoryDefaults(corev1.ResourceRequirements{
+		got = platform.WithMemoryDefaults(corev1.ResourceRequirements{
 			Requests: corev1.ResourceList{corev1.ResourceMemory: resource.MustParse("512Mi")},
 			Limits:   corev1.ResourceList{corev1.ResourceMemory: resource.MustParse("2Gi")},
 		}, "128Mi", "512Mi")
@@ -47,14 +48,14 @@ var _ = Describe("Memory defaults", func() {
 	})
 
 	It("never defaults a limit below the spec's request", func() {
-		got := withMemoryDefaults(corev1.ResourceRequirements{
+		got := platform.WithMemoryDefaults(corev1.ResourceRequirements{
 			Requests: corev1.ResourceList{corev1.ResourceMemory: resource.MustParse("8Gi")},
 		}, "128Mi", "512Mi")
 		Expect(got.Limits).To(HaveKeyWithValue(corev1.ResourceMemory, resource.MustParse("8Gi")))
 	})
 
 	It("keeps other resources untouched", func() {
-		got := withMemoryDefaults(corev1.ResourceRequirements{
+		got := platform.WithMemoryDefaults(corev1.ResourceRequirements{
 			Requests: corev1.ResourceList{corev1.ResourceCPU: resource.MustParse("100m")},
 		}, "128Mi", "512Mi")
 		Expect(got.Requests).To(HaveKeyWithValue(corev1.ResourceCPU, resource.MustParse("100m")))

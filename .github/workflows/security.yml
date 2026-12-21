@@ -68,14 +68,18 @@ jobs:
         with:
           go-version-file: go.mod
 
+      # Pinned: @latest broke this job when v2.31.0 changed how unknown
+      # package arguments fail. gosec only moves here with a PR that shows
+      # the new version passing. Unlike govulncheck below, nothing in gosec
+      # goes stale between bumps.
       - name: Install gosec
-        run: go install github.com/securego/gosec/v2/cmd/gosec@latest
+        run: go install github.com/securego/gosec/v2/cmd/gosec@v2.31.0
 
       # HIGH and above only. Anything suppressed carries a #nosec with the
       # rule id and the reason on the line itself, so an ignore is reviewed
       # in the diff that adds it rather than buried in config.
       - name: Run gosec (fail on HIGH/CRITICAL)
-        run: $(go env GOPATH)/bin/gosec -severity high -sort severity ./...
+        run: $(go env GOPATH)/bin/gosec -severity high ./...
 
   secrets:
     name: Secrets (gitleaks)

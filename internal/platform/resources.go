@@ -14,14 +14,14 @@ See the License for the specific language governing permissions and
 limitations under the License.
 */
 
-package controller
+package platform
 
 import (
 	corev1 "k8s.io/api/core/v1"
 	"k8s.io/apimachinery/pkg/api/resource"
 )
 
-func withMemoryDefaults(spec corev1.ResourceRequirements, request, limit string) corev1.ResourceRequirements {
+func WithMemoryDefaults(spec corev1.ResourceRequirements, request, limit string) corev1.ResourceRequirements {
 	out := *spec.DeepCopy()
 	if out.Requests == nil {
 		out.Requests = corev1.ResourceList{}

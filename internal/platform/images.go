@@ -14,7 +14,7 @@ See the License for the specific language governing permissions and
 limitations under the License.
 */
 
-package controller
+package platform
 
 import (
 	"fmt"
@@ -27,18 +27,24 @@ import (
 )
 
 const (
-	repoApiServer    = "skquad-api-server"
-	repoLlmGateway   = "skquad-llm-gateway"
-	repoToolGateway  = "skquad-tool-gateway"
-	repoAgentRuntime = "skquad-agent-runtime"
-	repoWeb          = "skquad-web"
-	repoEmbedder     = "skquad-embedder"
-	repoOperator     = "skquad-operator"
+	RepoApiServer    = "skquad-api-server"
+	RepoLlmGateway   = "skquad-llm-gateway"
+	RepoToolGateway  = "skquad-tool-gateway"
+	RepoAgentRuntime = "skquad-agent-runtime"
+	RepoWeb          = "skquad-web"
+	RepoEmbedder     = "skquad-embedder"
+	RepoOperator     = "skquad-operator"
+	RepoBrowser      = "skquad-browser-service"
+	RepoHTTPProxy    = "skquad-http-proxy"
+	RepoTerminal     = "skquad-terminal-service"
+	RepoK8sMcp       = "skquad-k8s-mcp"
 )
+
+const StepCAImage = "smallstep/step-ca:0.28.2"
 
 const defaultRegistry = "ghcr.io/skquad-ai"
 
-func componentImage(p *platformv1alpha1.SkquadPlatform, repo string, spec platformv1alpha1.ComponentSpec) string {
+func ComponentImage(p *platformv1alpha1.SkquadPlatform, repo string, spec platformv1alpha1.ComponentSpec) string {
 	registry := p.Spec.Registry
 	if registry == "" {
 		registry = defaultRegistry
@@ -51,7 +57,7 @@ func componentImage(p *platformv1alpha1.SkquadPlatform, repo string, spec platfo
 
 var seriesTag = regexp.MustCompile(`^v?\d+(\.\d+)?$`)
 
-func pullPolicy(image string) corev1.PullPolicy {
+func PullPolicy(image string) corev1.PullPolicy {
 	if strings.Contains(image, "@") {
 		return corev1.PullIfNotPresent
 	}

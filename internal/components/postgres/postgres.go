@@ -14,12 +14,10 @@ See the License for the specific language governing permissions and
 limitations under the License.
 */
 
-package controller
+package postgres
 
 import (
 	"context"
-	"crypto/rand"
-	"encoding/base64"
 	"errors"
 	"fmt"
 
@@ -30,22 +28,21 @@ import (
 	metav1 "k8s.io/apimachinery/pkg/apis/meta/v1"
 	"k8s.io/apimachinery/pkg/types"
 	"k8s.io/apimachinery/pkg/util/intstr"
+	"k8s.io/utils/ptr"
 	ctrl "sigs.k8s.io/controller-runtime"
 	"sigs.k8s.io/controller-runtime/pkg/client"
 	"sigs.k8s.io/controller-runtime/pkg/controller/controllerutil"
 
 	platformv1alpha1 "github.com/skquad-ai/skquad-platform-operator/api/v1alpha1"
+	"github.com/skquad-ai/skquad-platform-operator/internal/components"
+	"github.com/skquad-ai/skquad-platform-operator/internal/platform"
 )
 
 const (
-	postgresDatabase = "skquad"
-	postgresUser     = "skquad"
-	postgresPort     = 5432
-
 	defaultPostgresImage = "pgvector/pgvector:pg16"
 )
 
-func (r *SkquadPlatformReconciler) reconcileBundledPostgres(
+func (r reconciler) reconcileBundledPostgres(
 	ctx context.Context, p *platformv1alpha1.SkquadPlatform,
 ) (bool, error) {
 	if err := r.ensurePostgresSecret(ctx, p); err != nil {
@@ -59,10 +56,10 @@ func (r *SkquadPlatformReconciler) reconcileBundledPostgres(
 
 var ErrOrphanedPostgresVolume = errors.New("postgres volume exists but its credentials secret is gone")
 
-func (r *SkquadPlatformReconciler) ensurePostgresSecret(
+func (r reconciler) ensurePostgresSecret(
 	ctx context.Context, p *platformv1alpha1.SkquadPlatform,
 ) error {
-	key := types.NamespacedName{Name: postgresSecretName(p), Namespace: p.Namespace}
+	key := types.NamespacedName{Name: platform.PostgresSecretName(p), Namespace: p.Namespace}
 	var existing corev1.Secret
 	err := r.Get(ctx, key, &existing)
 	if err == nil {
@@ -80,7 +77,7 @@ func (r *SkquadPlatformReconciler) ensurePostgresSecret(
 		return ErrOrphanedPostgresVolume
 	}
 
-	password, err := randomPassword()
+	password, err := components.RandomPassword()
 	if err != nil {
 		return err
 	}
@@ -88,64 +85,25 @@ func (r *SkquadPlatformReconciler) ensurePostgresSecret(
 		ObjectMeta: metav1.ObjectMeta{
 			Name:      key.Name,
 			Namespace: key.Namespace,
-			Labels:    labelsFor(p, ComponentPostgres),
+			Labels:    platform.LabelsFor(p, platform.ComponentPostgres),
 		},
 		Type: corev1.SecretTypeOpaque,
 		StringData: map[string]string{
-			"database": postgresDatabase,
-			"username": postgresUser,
+			"database": platform.PostgresDatabase,
+			"username": platform.PostgresUser,
 			"password": password,
-			databaseURLKey: fmt.Sprintf("postgres://%s:%s@%s.%s.svc.cluster.local:%d/%s?sslmode=disable",
-				postgresUser, password, postgresName(p), p.Namespace, postgresPort, postgresDatabase),
+			platform.DatabaseURLKey: fmt.Sprintf("postgres://%s:%s@%s.%s.svc.cluster.local:%d/%s?sslmode=disable",
+				platform.PostgresUser, password, platform.PostgresName(p), p.Namespace, platform.PostgresPort, platform.PostgresDatabase),
 		},
 	}
 	return r.Create(ctx, secret)
 }
 
-const litellmURLKey = "litellm-url"
-
-const databaseURLKey = "url"
-
-func (r *SkquadPlatformReconciler) ensureLitellmURL(
-	ctx context.Context, p *platformv1alpha1.SkquadPlatform,
-) error {
-	key := types.NamespacedName{Name: postgresSecretName(p), Namespace: p.Namespace}
-	var secret corev1.Secret
-	if err := r.Get(ctx, key, &secret); err != nil {
-		return err
-	}
-	if _, ok := secret.Data[litellmURLKey]; ok {
-		return nil
-	}
-	password, ok := secret.Data["password"]
-	if !ok {
-		return fmt.Errorf("secret %s has no password key", key.Name)
-	}
-	patched := secret.DeepCopy()
-	if patched.StringData == nil {
-		patched.StringData = map[string]string{}
-	}
-	patched.StringData[litellmURLKey] = litellmURL(p, string(password))
-	return r.Patch(ctx, patched, client.MergeFrom(&secret))
-}
-
-func litellmURL(p *platformv1alpha1.SkquadPlatform, password string) string {
-	return fmt.Sprintf("postgres://%s:%s@%s.%s.svc.cluster.local:%d/%s?sslmode=disable&schema=litellm",
-		postgresUser, password, postgresName(p), p.Namespace, postgresPort, postgresDatabase)
-}
-
-func llmGatewayDatabaseRef(p *platformv1alpha1.SkquadPlatform) (name, key string) {
-	if p.Spec.Database.Mode == platformv1alpha1.DatabaseExternal {
-		return databaseSecretRef(p)
-	}
-	return postgresSecretName(p), litellmURLKey
-}
-
-func (r *SkquadPlatformReconciler) postgresVolumeExists(
+func (r reconciler) postgresVolumeExists(
 	ctx context.Context, p *platformv1alpha1.SkquadPlatform,
 ) (bool, error) {
 	key := types.NamespacedName{
-		Name:      fmt.Sprintf("data-%s-0", postgresName(p)),
+		Name:      fmt.Sprintf("data-%s-0", platform.PostgresName(p)),
 		Namespace: p.Namespace,
 	}
 	var pvc corev1.PersistentVolumeClaim
@@ -159,23 +117,23 @@ func (r *SkquadPlatformReconciler) postgresVolumeExists(
 	return true, nil
 }
 
-func (r *SkquadPlatformReconciler) ensurePostgresService(
+func (r reconciler) ensurePostgresService(
 	ctx context.Context, p *platformv1alpha1.SkquadPlatform,
 ) error {
 	svc := &corev1.Service{
 		ObjectMeta: metav1.ObjectMeta{
-			Name:      postgresName(p),
+			Name:      platform.PostgresName(p),
 			Namespace: p.Namespace,
 		},
 	}
 	_, err := controllerutil.CreateOrUpdate(ctx, r.Client, svc, func() error {
-		svc.Labels = labelsFor(p, ComponentPostgres)
-		svc.Spec.Selector = selectorFor(p, ComponentPostgres)
+		svc.Labels = platform.LabelsFor(p, platform.ComponentPostgres)
+		svc.Spec.Selector = platform.SelectorFor(p, platform.ComponentPostgres)
 		svc.Spec.ClusterIP = corev1.ClusterIPNone
 		svc.Spec.Ports = []corev1.ServicePort{{
 			Name:       "postgres",
-			Port:       postgresPort,
-			TargetPort: intstr.FromInt32(postgresPort),
+			Port:       platform.PostgresPort,
+			TargetPort: intstr.FromInt32(platform.PostgresPort),
 			Protocol:   corev1.ProtocolTCP,
 		}}
 		return controllerutil.SetControllerReference(p, svc, r.Scheme)
@@ -183,7 +141,7 @@ func (r *SkquadPlatformReconciler) ensurePostgresService(
 	return err
 }
 
-func (r *SkquadPlatformReconciler) ensurePostgresStatefulSet(
+func (r reconciler) ensurePostgresStatefulSet(
 	ctx context.Context, p *platformv1alpha1.SkquadPlatform,
 ) (bool, error) {
 	bundled := p.Spec.Database.Bundled
@@ -202,15 +160,15 @@ func (r *SkquadPlatformReconciler) ensurePostgresStatefulSet(
 
 	sts := &appsv1.StatefulSet{
 		ObjectMeta: metav1.ObjectMeta{
-			Name:      postgresName(p),
+			Name:      platform.PostgresName(p),
 			Namespace: p.Namespace,
 		},
 	}
-	secretName := postgresSecretName(p)
+	secretName := platform.PostgresSecretName(p)
 	_, err := controllerutil.CreateOrUpdate(ctx, r.Client, sts, func() error {
-		sts.Labels = labelsFor(p, ComponentPostgres)
+		sts.Labels = platform.LabelsFor(p, platform.ComponentPostgres)
 		if sts.CreationTimestamp.IsZero() {
-			sts.Spec.Selector = &metav1.LabelSelector{MatchLabels: selectorFor(p, ComponentPostgres)}
+			sts.Spec.Selector = &metav1.LabelSelector{MatchLabels: platform.SelectorFor(p, platform.ComponentPostgres)}
 			sts.Spec.VolumeClaimTemplates = []corev1.PersistentVolumeClaim{{
 				ObjectMeta: metav1.ObjectMeta{Name: "data"},
 				Spec: corev1.PersistentVolumeClaimSpec{
@@ -222,34 +180,34 @@ func (r *SkquadPlatformReconciler) ensurePostgresStatefulSet(
 				},
 			}}
 		}
-		sts.Spec.ServiceName = postgresName(p)
-		sts.Spec.Replicas = ptrTo(int32(1))
-		sts.Spec.Template.Labels = labelsFor(p, ComponentPostgres)
-		sts.Spec.Template.Spec.AutomountServiceAccountToken = ptrTo(false)
+		sts.Spec.ServiceName = platform.PostgresName(p)
+		sts.Spec.Replicas = ptr.To(int32(1))
+		sts.Spec.Template.Labels = platform.LabelsFor(p, platform.ComponentPostgres)
+		sts.Spec.Template.Spec.AutomountServiceAccountToken = ptr.To(false)
 		sts.Spec.Template.Spec.Containers = []corev1.Container{{
 			Name:            "postgres",
 			Image:           image,
-			ImagePullPolicy: pullPolicy(image),
+			ImagePullPolicy: platform.PullPolicy(image),
 			Ports: []corev1.ContainerPort{{
 				Name:          "postgres",
-				ContainerPort: postgresPort,
+				ContainerPort: platform.PostgresPort,
 				Protocol:      corev1.ProtocolTCP,
 			}},
 			Env: []corev1.EnvVar{
-				secretEnv("POSTGRES_DB", secretName, "database"),
-				secretEnv("POSTGRES_USER", secretName, "username"),
-				secretEnv("POSTGRES_PASSWORD", secretName, "password"),
+				components.SecretEnv("POSTGRES_DB", secretName, "database"),
+				components.SecretEnv("POSTGRES_USER", secretName, "username"),
+				components.SecretEnv("POSTGRES_PASSWORD", secretName, "password"),
 				{Name: "PGDATA", Value: "/var/lib/postgresql/data/pgdata"},
 			},
 			VolumeMounts: []corev1.VolumeMount{{
 				Name:      "data",
 				MountPath: "/var/lib/postgresql/data",
 			}},
-			Resources: withMemoryDefaults(bundled.Resources, "256Mi", "1Gi"),
+			Resources: platform.WithMemoryDefaults(bundled.Resources, "256Mi", "1Gi"),
 			ReadinessProbe: &corev1.Probe{
 				ProbeHandler: corev1.ProbeHandler{
 					Exec: &corev1.ExecAction{
-						Command: []string{"pg_isready", "-U", postgresUser, "-d", postgresDatabase},
+						Command: []string{"pg_isready", "-U", platform.PostgresUser, "-d", platform.PostgresDatabase},
 					},
 				},
 				InitialDelaySeconds: 5,
@@ -262,25 +220,13 @@ func (r *SkquadPlatformReconciler) ensurePostgresStatefulSet(
 		return false, err
 	}
 
-	return statefulSetReadyByKey(ctx, r.Client, client.ObjectKeyFromObject(sts))
+	return components.StatefulSetReadyByKey(ctx, r.Client, client.ObjectKeyFromObject(sts))
 }
 
-func databaseSecretRef(p *platformv1alpha1.SkquadPlatform) (name, key string) {
-	if p.Spec.Database.Mode == platformv1alpha1.DatabaseExternal {
-		ref := p.Spec.Database.External
-		k := ref.Key
-		if k == "" {
-			k = databaseURLKey
-		}
-		return ref.Name, k
-	}
-	return postgresSecretName(p), databaseURLKey
-}
-
-func (r *SkquadPlatformReconciler) externalDatabaseReady(
+func (r reconciler) externalDatabaseReady(
 	ctx context.Context, p *platformv1alpha1.SkquadPlatform,
 ) (bool, error) {
-	name, key := databaseSecretRef(p)
+	name, key := platform.DatabaseSecretRef(p)
 	var secret corev1.Secret
 	err := r.Get(ctx, types.NamespacedName{Name: name, Namespace: p.Namespace}, &secret)
 	if apierrors.IsNotFound(err) {
@@ -291,26 +237,6 @@ func (r *SkquadPlatformReconciler) externalDatabaseReady(
 	}
 	_, ok := secret.Data[key]
 	return ok, nil
-}
-
-func randomPassword() (string, error) {
-	buf := make([]byte, 24)
-	if _, err := rand.Read(buf); err != nil {
-		return "", fmt.Errorf("generating postgres password: %w", err)
-	}
-	return base64.RawURLEncoding.EncodeToString(buf), nil
-}
-
-func secretEnv(name, secretName, key string) corev1.EnvVar {
-	return corev1.EnvVar{
-		Name: name,
-		ValueFrom: &corev1.EnvVarSource{
-			SecretKeyRef: &corev1.SecretKeySelector{
-				LocalObjectReference: corev1.LocalObjectReference{Name: secretName},
-				Key:                  key,
-			},
-		},
-	}
 }
 
 var _ = ctrl.Result{}

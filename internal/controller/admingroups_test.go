@@ -24,6 +24,7 @@ import (
 	metav1 "k8s.io/apimachinery/pkg/apis/meta/v1"
 
 	platformv1alpha1 "github.com/skquad-ai/skquad-platform-operator/api/v1alpha1"
+	"github.com/skquad-ai/skquad-platform-operator/internal/components/apiserver"
 )
 
 var _ = Describe("OIDC admin groups", func() {
@@ -67,23 +68,21 @@ var _ = Describe("OIDC admin groups", func() {
 	})
 
 	It("renders the groups as the comma-joined list the api-server parses", func() {
-		r := &SkquadPlatformReconciler{Client: k8sClient, Scheme: k8sClient.Scheme()}
 		p := validPlatform("ag-env")
 		p.Spec.OIDC.AdminGroups = []string{"skquad-admins", "platform-team"}
 
-		value, ok := envValue(r.apiServerEnv(p), "SKQUAD_OIDC_ADMIN_GROUPS")
+		value, ok := envValue(apiserver.Env(p), "SKQUAD_OIDC_ADMIN_GROUPS")
 		Expect(ok).To(BeTrue())
 		Expect(value).To(Equal("skquad-admins,platform-team"))
 	})
 
 	It("renders no admin groups in dev mode", func() {
-		r := &SkquadPlatformReconciler{Client: k8sClient, Scheme: k8sClient.Scheme()}
 		p := validPlatform("ag-env")
 		p.Spec.AuthMode = platformv1alpha1.AuthModeDev
 		p.Spec.OIDC = nil
 		p.Spec.DevAuth = &platformv1alpha1.DevAuthSpec{AcknowledgeInsecure: true}
 
-		_, ok := envValue(r.apiServerEnv(p), "SKQUAD_OIDC_ADMIN_GROUPS")
+		_, ok := envValue(apiserver.Env(p), "SKQUAD_OIDC_ADMIN_GROUPS")
 		Expect(ok).To(BeFalse())
 	})
 })

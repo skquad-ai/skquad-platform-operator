@@ -14,11 +14,11 @@ See the License for the specific language governing permissions and
 limitations under the License.
 */
 
-// Package component holds the contract every platform component implements,
+// Package components holds the contract every platform component implements,
 // and the machinery they share: apply helpers, readiness checks and the
 // quarantine-namespace plumbing. The controller only sequences components;
 // everything a component does to the cluster starts here.
-package component
+package components
 
 import (
 	"context"

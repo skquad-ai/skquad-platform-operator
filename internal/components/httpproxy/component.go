@@ -22,16 +22,16 @@ import (
 	"context"
 
 	platformv1alpha1 "github.com/skquad-ai/skquad-platform-operator/api/v1alpha1"
-	"github.com/skquad-ai/skquad-platform-operator/internal/component"
+	"github.com/skquad-ai/skquad-platform-operator/internal/components"
 	"github.com/skquad-ai/skquad-platform-operator/internal/platform"
 )
 
-type reconciler struct{ component.Runtime }
+type reconciler struct{ components.Runtime }
 
 // HTTPProxy is the http-proxy component.
 type HTTPProxy struct{ reconciler }
 
-func New(rt component.Runtime) HTTPProxy { return HTTPProxy{reconciler{rt}} }
+func New(rt components.Runtime) HTTPProxy { return HTTPProxy{reconciler{rt}} }
 
 func (HTTPProxy) Enabled(p *platformv1alpha1.SkquadPlatform) bool {
 	return platform.HTTPProxyEnabled(p)
@@ -39,12 +39,12 @@ func (HTTPProxy) Enabled(p *platformv1alpha1.SkquadPlatform) bool {
 
 func (c HTTPProxy) Reconcile(
 	ctx context.Context, p *platformv1alpha1.SkquadPlatform,
-) ([]component.Status, error) {
+) ([]components.Status, error) {
 	ready, err := c.reconcileHTTPProxy(ctx, p)
 	if err != nil {
 		return nil, err
 	}
-	return []component.Status{{Name: platform.ComponentHTTPProxy, Ready: ready}}, nil
+	return []components.Status{{Name: platform.ComponentHTTPProxy, Ready: ready}}, nil
 }
 
 func (c HTTPProxy) Remove(ctx context.Context, p *platformv1alpha1.SkquadPlatform) error {

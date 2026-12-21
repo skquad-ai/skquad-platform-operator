@@ -34,7 +34,7 @@ import (
 	"sigs.k8s.io/controller-runtime/pkg/controller/controllerutil"
 
 	platformv1alpha1 "github.com/skquad-ai/skquad-platform-operator/api/v1alpha1"
-	"github.com/skquad-ai/skquad-platform-operator/internal/component"
+	"github.com/skquad-ai/skquad-platform-operator/internal/components"
 	"github.com/skquad-ai/skquad-platform-operator/internal/platform"
 )
 
@@ -77,7 +77,7 @@ func (r reconciler) ensurePostgresSecret(
 		return ErrOrphanedPostgresVolume
 	}
 
-	password, err := component.RandomPassword()
+	password, err := components.RandomPassword()
 	if err != nil {
 		return err
 	}
@@ -194,9 +194,9 @@ func (r reconciler) ensurePostgresStatefulSet(
 				Protocol:      corev1.ProtocolTCP,
 			}},
 			Env: []corev1.EnvVar{
-				component.SecretEnv("POSTGRES_DB", secretName, "database"),
-				component.SecretEnv("POSTGRES_USER", secretName, "username"),
-				component.SecretEnv("POSTGRES_PASSWORD", secretName, "password"),
+				components.SecretEnv("POSTGRES_DB", secretName, "database"),
+				components.SecretEnv("POSTGRES_USER", secretName, "username"),
+				components.SecretEnv("POSTGRES_PASSWORD", secretName, "password"),
 				{Name: "PGDATA", Value: "/var/lib/postgresql/data/pgdata"},
 			},
 			VolumeMounts: []corev1.VolumeMount{{
@@ -220,7 +220,7 @@ func (r reconciler) ensurePostgresStatefulSet(
 		return false, err
 	}
 
-	return component.StatefulSetReadyByKey(ctx, r.Client, client.ObjectKeyFromObject(sts))
+	return components.StatefulSetReadyByKey(ctx, r.Client, client.ObjectKeyFromObject(sts))
 }
 
 func (r reconciler) externalDatabaseReady(

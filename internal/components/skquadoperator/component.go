@@ -22,27 +22,27 @@ import (
 	"context"
 
 	platformv1alpha1 "github.com/skquad-ai/skquad-platform-operator/api/v1alpha1"
-	"github.com/skquad-ai/skquad-platform-operator/internal/component"
+	"github.com/skquad-ai/skquad-platform-operator/internal/components"
 	"github.com/skquad-ai/skquad-platform-operator/internal/platform"
 )
 
-type reconciler struct{ component.Runtime }
+type reconciler struct{ components.Runtime }
 
 // Operator is the skquad-operator component.
 type Operator struct{ reconciler }
 
-func New(rt component.Runtime) Operator { return Operator{reconciler{rt}} }
+func New(rt components.Runtime) Operator { return Operator{reconciler{rt}} }
 
 func (Operator) Enabled(*platformv1alpha1.SkquadPlatform) bool { return true }
 
 func (c Operator) Reconcile(
 	ctx context.Context, p *platformv1alpha1.SkquadPlatform,
-) ([]component.Status, error) {
+) ([]components.Status, error) {
 	ready, err := c.reconcileSkquadOperator(ctx, p)
 	if err != nil {
 		return nil, err
 	}
-	return []component.Status{{Name: platform.ComponentOperator, Ready: ready}}, nil
+	return []components.Status{{Name: platform.ComponentOperator, Ready: ready}}, nil
 }
 
 func (Operator) Remove(context.Context, *platformv1alpha1.SkquadPlatform) error { return nil }

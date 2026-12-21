@@ -34,7 +34,7 @@ import (
 	"sigs.k8s.io/controller-runtime/pkg/controller/controllerutil"
 
 	platformv1alpha1 "github.com/skquad-ai/skquad-platform-operator/api/v1alpha1"
-	"github.com/skquad-ai/skquad-platform-operator/internal/component"
+	"github.com/skquad-ai/skquad-platform-operator/internal/components"
 	"github.com/skquad-ai/skquad-platform-operator/internal/platform"
 )
 
@@ -56,12 +56,12 @@ func (r reconciler) reconcileToolPlane(
 		return false, false, err
 	}
 	if platform.BrowserServiceEnabled(p) {
-		if err := component.EnsureInternalToken(ctx, r.Runtime, p, platform.BrowserTokenSecretName(p), platform.ComponentBrowserService, ""); err != nil {
+		if err := components.EnsureInternalToken(ctx, r.Runtime, p, platform.BrowserTokenSecretName(p), platform.ComponentBrowserService, ""); err != nil {
 			return false, false, err
 		}
 	}
 	if platform.TerminalServiceEnabled(p) {
-		if err := component.EnsureInternalToken(ctx, r.Runtime, p, platform.TerminalTokenSecretName(p), platform.ComponentTerminalService, ""); err != nil {
+		if err := components.EnsureInternalToken(ctx, r.Runtime, p, platform.TerminalTokenSecretName(p), platform.ComponentTerminalService, ""); err != nil {
 			return false, false, err
 		}
 	}
@@ -85,16 +85,16 @@ func (r reconciler) removeToolPlane(
 	ctx context.Context, p *platformv1alpha1.SkquadPlatform,
 ) error {
 	gw, canary := platform.ToolGatewayName(p), platform.FenceCanaryName(p)
-	if err := component.DeleteOwned(ctx, r.Runtime, p, gw,
+	if err := components.DeleteOwned(ctx, r.Runtime, p, gw,
 		&appsv1.Deployment{}, &corev1.Service{}, &corev1.ServiceAccount{}); err != nil {
 		return err
 	}
-	if err := component.DeleteOwned(ctx, r.Runtime, p, canary,
+	if err := components.DeleteOwned(ctx, r.Runtime, p, canary,
 		&appsv1.Deployment{}, &corev1.Service{}, &policyv1.PodDisruptionBudget{}); err != nil {
 		return err
 	}
 	for _, name := range []string{gw + "-ingress", gw + "-egress", canary + "-ingress"} {
-		if err := component.DeleteOwned(ctx, r.Runtime, p, name, &networkingv1.NetworkPolicy{}); err != nil {
+		if err := components.DeleteOwned(ctx, r.Runtime, p, name, &networkingv1.NetworkPolicy{}); err != nil {
 			return err
 		}
 	}
@@ -104,7 +104,7 @@ func (r reconciler) removeToolPlane(
 func (r reconciler) ensureToolGatewayServiceAccount(
 	ctx context.Context, p *platformv1alpha1.SkquadPlatform,
 ) error {
-	return component.EnsureServiceAccount(ctx, r.Runtime, p, platform.ToolGatewayName(p), platform.ComponentToolGateway)
+	return components.EnsureServiceAccount(ctx, r.Runtime, p, platform.ToolGatewayName(p), platform.ComponentToolGateway)
 }
 
 func toolGatewayTokenRef(p *platformv1alpha1.SkquadPlatform) (name, key string) {
@@ -135,7 +135,7 @@ func (r reconciler) ensureToolGatewaySecret(
 		return err
 	}
 
-	token, err := component.RandomPassword()
+	token, err := components.RandomPassword()
 	if err != nil {
 		return err
 	}
@@ -303,7 +303,7 @@ func (r reconciler) ensureToolGatewayDeployment(
 	}
 	_, err := controllerutil.CreateOrUpdate(ctx, r.Client, dep, func() error {
 		dep.Labels = platform.LabelsFor(p, platform.ComponentToolGateway)
-		dep.Spec.Replicas = component.ReplicasOrOne(spec.Replicas)
+		dep.Spec.Replicas = components.ReplicasOrOne(spec.Replicas)
 		dep.Spec.Selector = &metav1.LabelSelector{MatchLabels: platform.SelectorFor(p, platform.ComponentToolGateway)}
 		dep.Spec.Template.Labels = platform.LabelsFor(p, platform.ComponentToolGateway)
 		dep.Spec.Template.Spec.ServiceAccountName = platform.ToolGatewayName(p)
@@ -341,16 +341,16 @@ func (r reconciler) ensureToolGatewayDeployment(
 			{Name: "SKQUAD_TOOL_GATEWAY_BOUNDARY_PROBE_INTERVAL", Value: "10s"},
 			{Name: "SKQUAD_TOOL_GATEWAY_BOUNDARY_PROBE_TIMEOUT", Value: "2s"},
 			{Name: "SKQUAD_TOOL_GATEWAY_BOUNDARY_PROBE_REQUIRED", Value: "3"},
-			component.OptionalSecretEnv("SKQUAD_GATEWAY_INTERNAL_TOKEN", tokenName, tokenKey),
+			components.OptionalSecretEnv("SKQUAD_GATEWAY_INTERNAL_TOKEN", tokenName, tokenKey),
 		}
 		if platform.BrowserServiceEnabled(p) {
 			env = append(env,
-				component.OptionalSecretEnv("SKQUAD_BROWSER_INTERNAL_TOKEN", platform.BrowserTokenSecretName(p), "token"))
+				components.OptionalSecretEnv("SKQUAD_BROWSER_INTERNAL_TOKEN", platform.BrowserTokenSecretName(p), "token"))
 		}
 		if platform.TerminalServiceEnabled(p) {
 			env = append(env,
 				corev1.EnvVar{Name: "SKQUAD_TERMINAL_SERVICE_URL", Value: platform.TerminalServiceURL(p)},
-				component.OptionalSecretEnv("SKQUAD_TERMINAL_INTERNAL_TOKEN", platform.TerminalTokenSecretName(p), "token"))
+				components.OptionalSecretEnv("SKQUAD_TERMINAL_INTERNAL_TOKEN", platform.TerminalTokenSecretName(p), "token"))
 		}
 		dep.Spec.Template.Spec.Containers = []corev1.Container{{
 			Name:            "tool-gateway",
@@ -374,13 +374,13 @@ func (r reconciler) ensureToolGatewayDeployment(
 			},
 			Resources: platform.WithMemoryDefaults(spec.Resources, "64Mi", "256Mi"),
 			LivenessProbe: &corev1.Probe{
-				ProbeHandler:     component.HTTPProbe("/healthz", "http"),
+				ProbeHandler:     components.HTTPProbe("/healthz", "http"),
 				PeriodSeconds:    15,
 				TimeoutSeconds:   3,
 				FailureThreshold: 3,
 			},
 			ReadinessProbe: &corev1.Probe{
-				ProbeHandler:     component.HTTPProbe("/readyz", "http"),
+				ProbeHandler:     components.HTTPProbe("/readyz", "http"),
 				PeriodSeconds:    5,
 				TimeoutSeconds:   3,
 				FailureThreshold: 2,
@@ -392,5 +392,5 @@ func (r reconciler) ensureToolGatewayDeployment(
 		return false, err
 	}
 
-	return component.DeploymentReadyByKey(ctx, r.Client, client.ObjectKeyFromObject(dep))
+	return components.DeploymentReadyByKey(ctx, r.Client, client.ObjectKeyFromObject(dep))
 }

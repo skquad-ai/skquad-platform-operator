@@ -27,7 +27,7 @@ import (
 	"k8s.io/apimachinery/pkg/types"
 
 	platformv1alpha1 "github.com/skquad-ai/skquad-platform-operator/api/v1alpha1"
-	"github.com/skquad-ai/skquad-platform-operator/internal/component"
+	"github.com/skquad-ai/skquad-platform-operator/internal/components"
 	"github.com/skquad-ai/skquad-platform-operator/internal/platform"
 )
 
@@ -35,12 +35,12 @@ import (
 // platform reports Degraded instead of waiting.
 var CanaryPatience = 10 * time.Minute
 
-type reconciler struct{ component.Runtime }
+type reconciler struct{ components.Runtime }
 
 // ToolPlane is the tool-gateway plus fence-canary component.
 type ToolPlane struct{ reconciler }
 
-func New(rt component.Runtime) ToolPlane { return ToolPlane{reconciler{rt}} }
+func New(rt components.Runtime) ToolPlane { return ToolPlane{reconciler{rt}} }
 
 func (ToolPlane) Enabled(p *platformv1alpha1.SkquadPlatform) bool {
 	return platform.ToolPlaneEnabled(p)
@@ -48,17 +48,17 @@ func (ToolPlane) Enabled(p *platformv1alpha1.SkquadPlatform) bool {
 
 func (c ToolPlane) Reconcile(
 	ctx context.Context, p *platformv1alpha1.SkquadPlatform,
-) ([]component.Status, error) {
+) ([]components.Status, error) {
 	toolReady, canaryReady, err := c.reconcileToolPlane(ctx, p)
 	if err != nil {
 		return nil, err
 	}
-	statuses := []component.Status{
+	statuses := []components.Status{
 		{Name: platform.ComponentFenceCanary, Ready: canaryReady},
 		{Name: platform.ComponentToolGateway, Ready: toolReady},
 	}
 	if msg := c.canaryStuck(ctx, p, canaryReady); msg != "" {
-		return statuses, &component.Degraded{Reason: "FenceCanaryNotPassing", Message: msg}
+		return statuses, &components.Degraded{Reason: "FenceCanaryNotPassing", Message: msg}
 	}
 	return statuses, nil
 }

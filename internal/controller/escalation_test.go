@@ -28,7 +28,7 @@ import (
 	"k8s.io/apimachinery/pkg/util/yaml"
 
 	platformv1alpha1 "github.com/skquad-ai/skquad-platform-operator/api/v1alpha1"
-	"github.com/skquad-ai/skquad-platform-operator/internal/component"
+	"github.com/skquad-ai/skquad-platform-operator/internal/components"
 	"github.com/skquad-ai/skquad-platform-operator/internal/components/httpproxy"
 	"github.com/skquad-ai/skquad-platform-operator/internal/components/k8smcp"
 	"github.com/skquad-ai/skquad-platform-operator/internal/components/skquadoperator"
@@ -82,13 +82,13 @@ var _ = Describe("RBAC escalation", func() {
 	})
 
 	It("holds every rule it grants the api server over quarantined workloads", func() {
-		for _, want := range component.ApiServerStatusRules("esc-browser-service") {
+		for _, want := range components.ApiServerStatusRules("esc-browser-service") {
 			expectCovered(held, want)
 		}
 	})
 
 	It("holds every rule it grants the skquad operator over browser workloads", func() {
-		for _, want := range component.BrowserWorkloadRules() {
+		for _, want := range components.BrowserWorkloadRules() {
 			expectCovered(held, want)
 		}
 	})

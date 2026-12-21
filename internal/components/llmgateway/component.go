@@ -26,26 +26,26 @@ import (
 	logf "sigs.k8s.io/controller-runtime/pkg/log"
 
 	platformv1alpha1 "github.com/skquad-ai/skquad-platform-operator/api/v1alpha1"
-	"github.com/skquad-ai/skquad-platform-operator/internal/component"
+	"github.com/skquad-ai/skquad-platform-operator/internal/components"
 	"github.com/skquad-ai/skquad-platform-operator/internal/platform"
 )
 
-type reconciler struct{ component.Runtime }
+type reconciler struct{ components.Runtime }
 
 // LlmGateway is the llm-gateway component.
 type LlmGateway struct{ reconciler }
 
-func New(rt component.Runtime) LlmGateway { return LlmGateway{reconciler{rt}} }
+func New(rt components.Runtime) LlmGateway { return LlmGateway{reconciler{rt}} }
 
 func (LlmGateway) Enabled(*platformv1alpha1.SkquadPlatform) bool { return true }
 
 func (c LlmGateway) Reconcile(
 	ctx context.Context, p *platformv1alpha1.SkquadPlatform,
-) ([]component.Status, error) {
+) ([]components.Status, error) {
 	ready, err := c.reconcileLlmGateway(ctx, p)
 	if errors.Is(err, ErrOrphanedGatewayCredentials) {
 		logf.FromContext(ctx).Info("refusing to reconcile", "reason", "orphaned gateway credentials")
-		return []component.Status{{Name: platform.ComponentLlmGateway, Ready: false}}, &component.Degraded{
+		return []components.Status{{Name: platform.ComponentLlmGateway, Ready: false}}, &components.Degraded{
 			Reason: "OrphanedGatewayCredentials",
 			Message: fmt.Sprintf("the database volume exists but Secret %s, holding the LiteLLM master key, does not. "+
 				"That key encrypts the provider credentials stored in the database, so a new one would leave "+
@@ -56,7 +56,7 @@ func (c LlmGateway) Reconcile(
 	if err != nil {
 		return nil, err
 	}
-	return []component.Status{{Name: platform.ComponentLlmGateway, Ready: ready}}, nil
+	return []components.Status{{Name: platform.ComponentLlmGateway, Ready: ready}}, nil
 }
 
 func (LlmGateway) Remove(context.Context, *platformv1alpha1.SkquadPlatform) error { return nil }

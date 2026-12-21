@@ -21,27 +21,27 @@ import (
 	"context"
 
 	platformv1alpha1 "github.com/skquad-ai/skquad-platform-operator/api/v1alpha1"
-	"github.com/skquad-ai/skquad-platform-operator/internal/component"
+	"github.com/skquad-ai/skquad-platform-operator/internal/components"
 	"github.com/skquad-ai/skquad-platform-operator/internal/platform"
 )
 
-type reconciler struct{ component.Runtime }
+type reconciler struct{ components.Runtime }
 
 // ApiServer is the api-server component.
 type ApiServer struct{ reconciler }
 
-func New(rt component.Runtime) ApiServer { return ApiServer{reconciler{rt}} }
+func New(rt components.Runtime) ApiServer { return ApiServer{reconciler{rt}} }
 
 func (ApiServer) Enabled(*platformv1alpha1.SkquadPlatform) bool { return true }
 
 func (c ApiServer) Reconcile(
 	ctx context.Context, p *platformv1alpha1.SkquadPlatform,
-) ([]component.Status, error) {
+) ([]components.Status, error) {
 	ready, err := c.reconcileApiServer(ctx, p)
 	if err != nil {
 		return nil, err
 	}
-	return []component.Status{{Name: platform.ComponentApiServer, Ready: ready}}, nil
+	return []components.Status{{Name: platform.ComponentApiServer, Ready: ready}}, nil
 }
 
 func (ApiServer) Remove(context.Context, *platformv1alpha1.SkquadPlatform) error { return nil }

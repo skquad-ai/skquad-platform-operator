@@ -31,7 +31,7 @@ import (
 	"sigs.k8s.io/controller-runtime/pkg/controller/controllerutil"
 
 	platformv1alpha1 "github.com/skquad-ai/skquad-platform-operator/api/v1alpha1"
-	"github.com/skquad-ai/skquad-platform-operator/internal/component"
+	"github.com/skquad-ai/skquad-platform-operator/internal/components"
 	"github.com/skquad-ai/skquad-platform-operator/internal/platform"
 )
 
@@ -48,9 +48,9 @@ func (r reconciler) reconcileK8sMcp(
 	if err := r.ensureK8sMcpServiceAccount(ctx, p); err != nil {
 		return false, err
 	}
-	if err := component.EnsureSecretOnce(ctx, r.Runtime, p, platform.K8sMcpAuthSecretName(p), p.Namespace, platform.ComponentK8sMcp, true,
+	if err := components.EnsureSecretOnce(ctx, r.Runtime, p, platform.K8sMcpAuthSecretName(p), p.Namespace, platform.ComponentK8sMcp, true,
 		func() (map[string]string, error) {
-			token, err := component.RandomPassword()
+			token, err := components.RandomPassword()
 			if err != nil {
 				return nil, err
 			}
@@ -293,12 +293,12 @@ func (r reconciler) ensureK8sMcpDeployment(
 				Capabilities:             &corev1.Capabilities{Drop: []corev1.Capability{"ALL"}},
 			},
 			ReadinessProbe: &corev1.Probe{
-				ProbeHandler:        component.HTTPProbe("/healthz", "http"),
+				ProbeHandler:        components.HTTPProbe("/healthz", "http"),
 				InitialDelaySeconds: 3,
 				PeriodSeconds:       10,
 			},
 			LivenessProbe: &corev1.Probe{
-				ProbeHandler:        component.HTTPProbe("/healthz", "http"),
+				ProbeHandler:        components.HTTPProbe("/healthz", "http"),
 				InitialDelaySeconds: 5,
 				PeriodSeconds:       15,
 			},
@@ -308,7 +308,7 @@ func (r reconciler) ensureK8sMcpDeployment(
 	}); err != nil {
 		return false, err
 	}
-	return component.DeploymentReadyByKey(ctx, r.Client, types.NamespacedName{
+	return components.DeploymentReadyByKey(ctx, r.Client, types.NamespacedName{
 		Name: platform.K8sMcpName(p), Namespace: p.Namespace,
 	})
 }
@@ -316,11 +316,11 @@ func (r reconciler) ensureK8sMcpDeployment(
 func (r reconciler) removeK8sMcp(
 	ctx context.Context, p *platformv1alpha1.SkquadPlatform,
 ) error {
-	if err := component.DeleteOwned(ctx, r.Runtime, p, platform.K8sMcpName(p),
+	if err := components.DeleteOwned(ctx, r.Runtime, p, platform.K8sMcpName(p),
 		&appsv1.Deployment{}, &corev1.Service{}, &corev1.ServiceAccount{}); err != nil {
 		return err
 	}
-	if err := component.DeleteOwned(ctx, r.Runtime, p, platform.K8sMcpAuthSecretName(p), &corev1.Secret{}); err != nil {
+	if err := components.DeleteOwned(ctx, r.Runtime, p, platform.K8sMcpAuthSecretName(p), &corev1.Secret{}); err != nil {
 		return err
 	}
 	never := func(string) bool { return false }

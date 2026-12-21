@@ -31,7 +31,7 @@ import (
 	"sigs.k8s.io/controller-runtime/pkg/controller/controllerutil"
 
 	platformv1alpha1 "github.com/skquad-ai/skquad-platform-operator/api/v1alpha1"
-	"github.com/skquad-ai/skquad-platform-operator/internal/component"
+	"github.com/skquad-ai/skquad-platform-operator/internal/components"
 	"github.com/skquad-ai/skquad-platform-operator/internal/platform"
 )
 
@@ -237,5 +237,5 @@ func (r reconciler) ensureFenceCanaryDeployment(
 		return false, err
 	}
 
-	return component.DeploymentReadyByKey(ctx, r.Client, client.ObjectKeyFromObject(dep))
+	return components.DeploymentReadyByKey(ctx, r.Client, client.ObjectKeyFromObject(dep))
 }

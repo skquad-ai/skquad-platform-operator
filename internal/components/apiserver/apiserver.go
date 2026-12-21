@@ -33,7 +33,7 @@ import (
 	"sigs.k8s.io/controller-runtime/pkg/controller/controllerutil"
 
 	platformv1alpha1 "github.com/skquad-ai/skquad-platform-operator/api/v1alpha1"
-	"github.com/skquad-ai/skquad-platform-operator/internal/component"
+	"github.com/skquad-ai/skquad-platform-operator/internal/components"
 	"github.com/skquad-ai/skquad-platform-operator/internal/platform"
 )
 
@@ -69,7 +69,7 @@ func (r reconciler) reconcileApiServer(
 func (r reconciler) ensureApiServerServiceAccount(
 	ctx context.Context, p *platformv1alpha1.SkquadPlatform,
 ) error {
-	return component.EnsureServiceAccount(ctx, r.Runtime, p, platform.ApiServerName(p), platform.ComponentApiServer)
+	return components.EnsureServiceAccount(ctx, r.Runtime, p, platform.ApiServerName(p), platform.ComponentApiServer)
 }
 
 func (r reconciler) ensureApiServerRBAC(
@@ -283,7 +283,7 @@ func (r reconciler) ensureApiServerDeployment(
 	}
 	_, err := controllerutil.CreateOrUpdate(ctx, r.Client, dep, func() error {
 		dep.Labels = platform.LabelsFor(p, platform.ComponentApiServer)
-		dep.Spec.Replicas = component.ReplicasOrOne(spec.Replicas)
+		dep.Spec.Replicas = components.ReplicasOrOne(spec.Replicas)
 		dep.Spec.Selector = &metav1.LabelSelector{MatchLabels: platform.SelectorFor(p, platform.ComponentApiServer)}
 		dep.Spec.Template.Labels = platform.LabelsFor(p, platform.ComponentApiServer)
 		dep.Spec.Template.Annotations = map[string]string{
@@ -311,12 +311,12 @@ func (r reconciler) ensureApiServerDeployment(
 			Env:       Env(p),
 			Resources: platform.WithMemoryDefaults(spec.Resources, "128Mi", "512Mi"),
 			LivenessProbe: &corev1.Probe{
-				ProbeHandler:        component.HTTPProbe("/healthz", "http"),
+				ProbeHandler:        components.HTTPProbe("/healthz", "http"),
 				InitialDelaySeconds: 10,
 				PeriodSeconds:       10,
 			},
 			ReadinessProbe: &corev1.Probe{
-				ProbeHandler:  component.HTTPProbe("/healthz", "http"),
+				ProbeHandler:  components.HTTPProbe("/healthz", "http"),
 				PeriodSeconds: 5,
 			},
 		}}
@@ -326,7 +326,7 @@ func (r reconciler) ensureApiServerDeployment(
 		return false, err
 	}
 
-	return component.DeploymentReadyByKey(ctx, r.Client, client.ObjectKeyFromObject(dep))
+	return components.DeploymentReadyByKey(ctx, r.Client, client.ObjectKeyFromObject(dep))
 }
 
 func Env(p *platformv1alpha1.SkquadPlatform) []corev1.EnvVar {
@@ -347,9 +347,9 @@ func Env(p *platformv1alpha1.SkquadPlatform) []corev1.EnvVar {
 		{Name: "SKQUAD_LLM_GATEWAY_URL", Value: platform.LlmGatewayURL(p)},
 		{Name: "SKQUAD_LITELLM_ADMIN_URL", Value: platform.LlmGatewayURL(p)},
 		{Name: "SKQUAD_LLM_GATEWAY_DEPLOYMENT", Value: platform.LlmGatewayName(p)},
-		component.SecretEnv("SKQUAD_LITELLM_MASTER_KEY", masterKeyName, masterKeyKey),
-		component.SecretEnv("SKQUAD_GATEWAY_CALLBACK_TOKEN", masterKeyName, masterKeyKey),
-		component.SecretEnv("SKQUAD_DATABASE_URL", dbName, dbKey),
+		components.SecretEnv("SKQUAD_LITELLM_MASTER_KEY", masterKeyName, masterKeyKey),
+		components.SecretEnv("SKQUAD_GATEWAY_CALLBACK_TOKEN", masterKeyName, masterKeyKey),
+		components.SecretEnv("SKQUAD_DATABASE_URL", dbName, dbKey),
 		{Name: "SKQUAD_MEMORY_EMBEDDINGS_ENABLED", Value: strconv.FormatBool(platform.EmbedderEnabled(p))},
 		{Name: "SKQUAD_AGENT_EGRESS_ENABLED", Value: strconv.FormatBool(platform.AgentEgressEnabled(p))},
 	}
@@ -399,8 +399,8 @@ func Env(p *platformv1alpha1.SkquadPlatform) []corev1.EnvVar {
 
 	if bg := p.Spec.BreakGlass; bg != nil && bg.CredentialsSecret != nil {
 		env = append(env,
-			component.OptionalSecretEnv("SKQUAD_BREAKGLASS_PASSWORD_HASH", bg.CredentialsSecret.Name, "password-hash"),
-			component.OptionalSecretEnv("SKQUAD_BREAKGLASS_JWT_KEY", bg.CredentialsSecret.Name, "jwt-key"),
+			components.OptionalSecretEnv("SKQUAD_BREAKGLASS_PASSWORD_HASH", bg.CredentialsSecret.Name, "password-hash"),
+			components.OptionalSecretEnv("SKQUAD_BREAKGLASS_JWT_KEY", bg.CredentialsSecret.Name, "jwt-key"),
 		)
 	}
 

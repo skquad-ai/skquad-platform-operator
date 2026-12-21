@@ -32,7 +32,7 @@ import (
 	"sigs.k8s.io/controller-runtime/pkg/controller/controllerutil"
 
 	platformv1alpha1 "github.com/skquad-ai/skquad-platform-operator/api/v1alpha1"
-	"github.com/skquad-ai/skquad-platform-operator/internal/component"
+	"github.com/skquad-ai/skquad-platform-operator/internal/components"
 	"github.com/skquad-ai/skquad-platform-operator/internal/platform"
 )
 
@@ -101,7 +101,7 @@ func (r reconciler) ensureLlmGatewaySecret(
 		return ErrOrphanedGatewayCredentials
 	}
 
-	generated, err := component.RandomPassword()
+	generated, err := components.RandomPassword()
 	if err != nil {
 		return err
 	}
@@ -215,7 +215,7 @@ func (r reconciler) ensureLlmGatewayDeployment(
 	}
 	_, err := controllerutil.CreateOrUpdate(ctx, r.Client, dep, func() error {
 		dep.Labels = platform.LabelsFor(p, platform.ComponentLlmGateway)
-		dep.Spec.Replicas = component.ReplicasOrOne(spec.Replicas)
+		dep.Spec.Replicas = components.ReplicasOrOne(spec.Replicas)
 		dep.Spec.Selector = &metav1.LabelSelector{MatchLabels: platform.SelectorFor(p, platform.ComponentLlmGateway)}
 		dep.Spec.Template.Labels = platform.LabelsFor(p, platform.ComponentLlmGateway)
 		dep.Spec.Template.Spec.AutomountServiceAccountToken = ptr.To(false)
@@ -243,9 +243,9 @@ func (r reconciler) ensureLlmGatewayDeployment(
 				Protocol:      corev1.ProtocolTCP,
 			}},
 			Env: []corev1.EnvVar{
-				component.SecretEnv("LITELLM_MASTER_KEY", masterKeyName, masterKeyKey),
-				component.SecretEnv("SKQUAD_GATEWAY_CALLBACK_TOKEN", masterKeyName, masterKeyKey),
-				component.SecretEnv("DATABASE_URL", dbName, dbKey),
+				components.SecretEnv("LITELLM_MASTER_KEY", masterKeyName, masterKeyKey),
+				components.SecretEnv("SKQUAD_GATEWAY_CALLBACK_TOKEN", masterKeyName, masterKeyKey),
+				components.SecretEnv("DATABASE_URL", dbName, dbKey),
 				{Name: "LITELLM_MIGRATION_DIR", Value: llmGatewayMigrationDir},
 				{Name: platform.EnvControlPlaneURL, Value: platform.ApiServerURL(p)},
 			},
@@ -256,19 +256,19 @@ func (r reconciler) ensureLlmGatewayDeployment(
 			}},
 			Resources: platform.WithMemoryDefaults(spec.Resources, "512Mi", "2Gi"),
 			StartupProbe: &corev1.Probe{
-				ProbeHandler:     component.HTTPProbe("/health/liveliness", "http"),
+				ProbeHandler:     components.HTTPProbe("/health/liveliness", "http"),
 				FailureThreshold: 60,
 				PeriodSeconds:    10,
 				TimeoutSeconds:   2,
 			},
 			LivenessProbe: &corev1.Probe{
-				ProbeHandler:     component.HTTPProbe("/health/liveliness", "http"),
+				ProbeHandler:     components.HTTPProbe("/health/liveliness", "http"),
 				FailureThreshold: 3,
 				PeriodSeconds:    10,
 				TimeoutSeconds:   2,
 			},
 			ReadinessProbe: &corev1.Probe{
-				ProbeHandler:     component.HTTPProbe("/health/readiness", "http"),
+				ProbeHandler:     components.HTTPProbe("/health/readiness", "http"),
 				FailureThreshold: 3,
 				PeriodSeconds:    10,
 				TimeoutSeconds:   2,
@@ -280,7 +280,7 @@ func (r reconciler) ensureLlmGatewayDeployment(
 		return false, err
 	}
 
-	return component.DeploymentReadyByKey(ctx, r.Client, client.ObjectKeyFromObject(dep))
+	return components.DeploymentReadyByKey(ctx, r.Client, client.ObjectKeyFromObject(dep))
 }
 
 func (r reconciler) ensureLitellmURL(

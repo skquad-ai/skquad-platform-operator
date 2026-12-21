@@ -33,7 +33,7 @@ import (
 	"sigs.k8s.io/controller-runtime/pkg/controller/controllerutil"
 
 	platformv1alpha1 "github.com/skquad-ai/skquad-platform-operator/api/v1alpha1"
-	"github.com/skquad-ai/skquad-platform-operator/internal/component"
+	"github.com/skquad-ai/skquad-platform-operator/internal/components"
 	"github.com/skquad-ai/skquad-platform-operator/internal/platform"
 )
 
@@ -45,7 +45,7 @@ func (r reconciler) reconcileHTTPProxy(
 	ctx context.Context, p *platformv1alpha1.SkquadPlatform,
 ) (bool, error) {
 	ns := platform.EgressNamespaceName(p)
-	if err := component.EnsureQuarantineNamespace(ctx, r.Runtime, p, ns, platform.ComponentHTTPProxy); err != nil {
+	if err := components.EnsureQuarantineNamespace(ctx, r.Runtime, p, ns, platform.ComponentHTTPProxy); err != nil {
 		return false, err
 	}
 	if err := r.ensureHTTPProxyServiceAccount(ctx, p); err != nil {
@@ -379,13 +379,13 @@ func (r reconciler) ensureHTTPProxyDeployment(
 				Capabilities:             &corev1.Capabilities{Drop: []corev1.Capability{"ALL"}},
 			},
 			ReadinessProbe: &corev1.Probe{
-				ProbeHandler:     component.HTTPProbe("/readyz", "proxy"),
+				ProbeHandler:     components.HTTPProbe("/readyz", "proxy"),
 				PeriodSeconds:    5,
 				TimeoutSeconds:   3,
 				FailureThreshold: 2,
 			},
 			LivenessProbe: &corev1.Probe{
-				ProbeHandler:     component.HTTPProbe("/healthz", "proxy"),
+				ProbeHandler:     components.HTTPProbe("/healthz", "proxy"),
 				PeriodSeconds:    15,
 				TimeoutSeconds:   3,
 				FailureThreshold: 3,
@@ -399,7 +399,7 @@ func (r reconciler) ensureHTTPProxyDeployment(
 	}); err != nil {
 		return false, err
 	}
-	return component.DeploymentReadyByKey(ctx, r.Client, types.NamespacedName{
+	return components.DeploymentReadyByKey(ctx, r.Client, types.NamespacedName{
 		Name: platform.HTTPProxyName(p), Namespace: platform.EgressNamespaceName(p),
 	})
 }
@@ -415,5 +415,5 @@ func (r reconciler) removeHTTPProxy(
 	if err := client.IgnoreNotFound(r.Delete(ctx, role)); err != nil {
 		return err
 	}
-	return component.DeleteQuarantineNamespace(ctx, r.Runtime, platform.EgressNamespaceName(p))
+	return components.DeleteQuarantineNamespace(ctx, r.Runtime, platform.EgressNamespaceName(p))
 }

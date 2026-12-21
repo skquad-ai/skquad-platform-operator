@@ -21,16 +21,16 @@ import (
 	"context"
 
 	platformv1alpha1 "github.com/skquad-ai/skquad-platform-operator/api/v1alpha1"
-	"github.com/skquad-ai/skquad-platform-operator/internal/component"
+	"github.com/skquad-ai/skquad-platform-operator/internal/components"
 	"github.com/skquad-ai/skquad-platform-operator/internal/platform"
 )
 
-type reconciler struct{ component.Runtime }
+type reconciler struct{ components.Runtime }
 
 // TerminalService is the terminal-service component.
 type TerminalService struct{ reconciler }
 
-func New(rt component.Runtime) TerminalService { return TerminalService{reconciler{rt}} }
+func New(rt components.Runtime) TerminalService { return TerminalService{reconciler{rt}} }
 
 func (TerminalService) Enabled(p *platformv1alpha1.SkquadPlatform) bool {
 	return platform.TerminalServiceEnabled(p)
@@ -38,12 +38,12 @@ func (TerminalService) Enabled(p *platformv1alpha1.SkquadPlatform) bool {
 
 func (c TerminalService) Reconcile(
 	ctx context.Context, p *platformv1alpha1.SkquadPlatform,
-) ([]component.Status, error) {
+) ([]components.Status, error) {
 	ready, err := c.reconcileTerminalService(ctx, p)
 	if err != nil {
 		return nil, err
 	}
-	return []component.Status{{Name: platform.ComponentTerminalService, Ready: ready}}, nil
+	return []components.Status{{Name: platform.ComponentTerminalService, Ready: ready}}, nil
 }
 
 func (c TerminalService) Remove(ctx context.Context, p *platformv1alpha1.SkquadPlatform) error {

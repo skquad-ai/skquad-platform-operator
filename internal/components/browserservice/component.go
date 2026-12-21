@@ -21,16 +21,16 @@ import (
 	"context"
 
 	platformv1alpha1 "github.com/skquad-ai/skquad-platform-operator/api/v1alpha1"
-	"github.com/skquad-ai/skquad-platform-operator/internal/component"
+	"github.com/skquad-ai/skquad-platform-operator/internal/components"
 	"github.com/skquad-ai/skquad-platform-operator/internal/platform"
 )
 
-type reconciler struct{ component.Runtime }
+type reconciler struct{ components.Runtime }
 
 // BrowserService is the browser-service component.
 type BrowserService struct{ reconciler }
 
-func New(rt component.Runtime) BrowserService { return BrowserService{reconciler{rt}} }
+func New(rt components.Runtime) BrowserService { return BrowserService{reconciler{rt}} }
 
 func (BrowserService) Enabled(p *platformv1alpha1.SkquadPlatform) bool {
 	return platform.BrowserServiceEnabled(p)
@@ -38,12 +38,12 @@ func (BrowserService) Enabled(p *platformv1alpha1.SkquadPlatform) bool {
 
 func (c BrowserService) Reconcile(
 	ctx context.Context, p *platformv1alpha1.SkquadPlatform,
-) ([]component.Status, error) {
+) ([]components.Status, error) {
 	ready, err := c.reconcileBrowserService(ctx, p)
 	if err != nil {
 		return nil, err
 	}
-	return []component.Status{{Name: platform.ComponentBrowserService, Ready: ready}}, nil
+	return []components.Status{{Name: platform.ComponentBrowserService, Ready: ready}}, nil
 }
 
 func (c BrowserService) Remove(ctx context.Context, p *platformv1alpha1.SkquadPlatform) error {

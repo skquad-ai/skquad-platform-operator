@@ -37,7 +37,7 @@ import (
 	logf "sigs.k8s.io/controller-runtime/pkg/log"
 
 	platformv1alpha1 "github.com/skquad-ai/skquad-platform-operator/api/v1alpha1"
-	"github.com/skquad-ai/skquad-platform-operator/internal/component"
+	"github.com/skquad-ai/skquad-platform-operator/internal/components"
 	"github.com/skquad-ai/skquad-platform-operator/internal/components/apiserver"
 	"github.com/skquad-ai/skquad-platform-operator/internal/components/browserservice"
 	"github.com/skquad-ai/skquad-platform-operator/internal/components/httpproxy"
@@ -121,7 +121,7 @@ func (r *SkquadPlatformReconciler) reportPhaseError(
 // wording the phases used before components became packages.
 type phaseEntry struct {
 	label string
-	c     component.Component
+	c     components.Component
 }
 
 type phase struct {
@@ -132,7 +132,7 @@ type phase struct {
 // phases is the install order: each phase is applied only once every phase
 // before it reports ready.
 func (r *SkquadPlatformReconciler) phases() []phase {
-	rt := component.Runtime{Client: r.Client, Scheme: r.Scheme}
+	rt := components.Runtime{Client: r.Client, Scheme: r.Scheme}
 	return []phase{
 		{platformv1alpha1.PhaseDatabase, []phaseEntry{
 			{"database phase", postgres.New(rt)},
@@ -186,7 +186,7 @@ func (r *SkquadPlatformReconciler) reconcilePhases(ctx context.Context, req ctrl
 				continue
 			}
 			statuses, err := entry.c.Reconcile(ctx, &plat)
-			var deg *component.Degraded
+			var deg *components.Degraded
 			if errors.As(err, &deg) {
 				status.addAll(statuses)
 				return r.degraded(ctx, &plat, status, ph.name, deg.Reason, deg.Message)
@@ -215,7 +215,7 @@ func (r *SkquadPlatformReconciler) finalize(
 	if !controllerutil.ContainsFinalizer(p, clusterScopedFinalizer) {
 		return ctrl.Result{}, nil
 	}
-	rt := component.Runtime{Client: r.Client, Scheme: r.Scheme}
+	rt := components.Runtime{Client: r.Client, Scheme: r.Scheme}
 
 	for _, name := range []string{platform.ApiServerTokenReviewName(p), platform.SkquadOperatorClusterRoleName(p), platform.HTTPProxyCallersName(p)} {
 		binding := &rbacv1.ClusterRoleBinding{ObjectMeta: metav1.ObjectMeta{Name: name}}
@@ -233,7 +233,7 @@ func (r *SkquadPlatformReconciler) finalize(
 	}
 
 	for _, ns := range []string{platform.BrowserNamespaceName(p), platform.EgressNamespaceName(p), platform.TerminalNamespaceName(p)} {
-		if err := component.DeleteQuarantineNamespace(ctx, rt, ns); err != nil {
+		if err := components.DeleteQuarantineNamespace(ctx, rt, ns); err != nil {
 			return ctrl.Result{}, err
 		}
 	}
@@ -363,7 +363,7 @@ func (s *statusBuilder) add(name string, ready bool) {
 	})
 }
 
-func (s *statusBuilder) addAll(statuses []component.Status) {
+func (s *statusBuilder) addAll(statuses []components.Status) {
 	for _, st := range statuses {
 		s.add(st.Name, st.Ready)
 	}

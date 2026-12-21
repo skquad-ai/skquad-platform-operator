@@ -21,16 +21,16 @@ import (
 	"context"
 
 	platformv1alpha1 "github.com/skquad-ai/skquad-platform-operator/api/v1alpha1"
-	"github.com/skquad-ai/skquad-platform-operator/internal/component"
+	"github.com/skquad-ai/skquad-platform-operator/internal/components"
 	"github.com/skquad-ai/skquad-platform-operator/internal/platform"
 )
 
-type reconciler struct{ component.Runtime }
+type reconciler struct{ components.Runtime }
 
 // K8sMcp is the k8s-mcp component.
 type K8sMcp struct{ reconciler }
 
-func New(rt component.Runtime) K8sMcp { return K8sMcp{reconciler{rt}} }
+func New(rt components.Runtime) K8sMcp { return K8sMcp{reconciler{rt}} }
 
 func (K8sMcp) Enabled(p *platformv1alpha1.SkquadPlatform) bool {
 	return platform.K8sMcpEnabled(p)
@@ -38,12 +38,12 @@ func (K8sMcp) Enabled(p *platformv1alpha1.SkquadPlatform) bool {
 
 func (c K8sMcp) Reconcile(
 	ctx context.Context, p *platformv1alpha1.SkquadPlatform,
-) ([]component.Status, error) {
+) ([]components.Status, error) {
 	ready, err := c.reconcileK8sMcp(ctx, p)
 	if err != nil {
 		return nil, err
 	}
-	return []component.Status{{Name: platform.ComponentK8sMcp, Ready: ready}}, nil
+	return []components.Status{{Name: platform.ComponentK8sMcp, Ready: ready}}, nil
 }
 
 func (c K8sMcp) Remove(ctx context.Context, p *platformv1alpha1.SkquadPlatform) error {
@@ -54,7 +54,7 @@ func (c K8sMcp) Remove(ctx context.Context, p *platformv1alpha1.SkquadPlatform) 
 // keep predicate does not claim. The finalizer uses it with a predicate that
 // keeps nothing.
 func CleanStaleRBAC(
-	ctx context.Context, rt component.Runtime, p *platformv1alpha1.SkquadPlatform,
+	ctx context.Context, rt components.Runtime, p *platformv1alpha1.SkquadPlatform,
 	name string, keep func(namespace string) bool,
 ) error {
 	return reconciler{rt}.cleanStaleK8sMcpRBAC(ctx, p, name, keep)

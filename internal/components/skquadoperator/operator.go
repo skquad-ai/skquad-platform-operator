@@ -28,7 +28,7 @@ import (
 	"sigs.k8s.io/controller-runtime/pkg/controller/controllerutil"
 
 	platformv1alpha1 "github.com/skquad-ai/skquad-platform-operator/api/v1alpha1"
-	"github.com/skquad-ai/skquad-platform-operator/internal/component"
+	"github.com/skquad-ai/skquad-platform-operator/internal/components"
 	"github.com/skquad-ai/skquad-platform-operator/internal/platform"
 )
 
@@ -51,7 +51,7 @@ func (r reconciler) reconcileSkquadOperator(
 func (r reconciler) ensureOperatorServiceAccount(
 	ctx context.Context, p *platformv1alpha1.SkquadPlatform,
 ) error {
-	return component.EnsureServiceAccount(ctx, r.Runtime, p, platform.SkquadOperatorName(p), platform.ComponentOperator)
+	return components.EnsureServiceAccount(ctx, r.Runtime, p, platform.SkquadOperatorName(p), platform.ComponentOperator)
 }
 
 func (r reconciler) ensureOperatorRBAC(
@@ -72,7 +72,7 @@ func (r reconciler) ensureOperatorRBAC(
 	if platform.BrowserServiceEnabled(p) {
 		if _, err := controllerutil.CreateOrUpdate(ctx, r.Client, squadBrowser, func() error {
 			squadBrowser.Labels = platform.LabelsFor(p, platform.ComponentOperator)
-			squadBrowser.Rules = component.BrowserWorkloadRules()
+			squadBrowser.Rules = components.BrowserWorkloadRules()
 			return nil
 		}); err != nil {
 			return err
@@ -118,7 +118,7 @@ func (r reconciler) ensureOperatorDeployment(
 	}
 	_, err := controllerutil.CreateOrUpdate(ctx, r.Client, dep, func() error {
 		dep.Labels = platform.LabelsFor(p, platform.ComponentOperator)
-		dep.Spec.Replicas = component.ReplicasOrOne(spec.Replicas)
+		dep.Spec.Replicas = components.ReplicasOrOne(spec.Replicas)
 		dep.Spec.Selector = &metav1.LabelSelector{MatchLabels: platform.SelectorFor(p, platform.ComponentOperator)}
 		dep.Spec.Template.Labels = platform.LabelsFor(p, platform.ComponentOperator)
 		dep.Spec.Template.Spec.ServiceAccountName = platform.SkquadOperatorName(p)
@@ -141,12 +141,12 @@ func (r reconciler) ensureOperatorDeployment(
 			Env:       skquadOperatorEnv(p),
 			Resources: platform.WithMemoryDefaults(spec.Resources, "64Mi", "256Mi"),
 			LivenessProbe: &corev1.Probe{
-				ProbeHandler:        component.HTTPProbe("/healthz", "health"),
+				ProbeHandler:        components.HTTPProbe("/healthz", "health"),
 				InitialDelaySeconds: 15,
 				PeriodSeconds:       20,
 			},
 			ReadinessProbe: &corev1.Probe{
-				ProbeHandler:        component.HTTPProbe("/readyz", "health"),
+				ProbeHandler:        components.HTTPProbe("/readyz", "health"),
 				InitialDelaySeconds: 5,
 				PeriodSeconds:       10,
 			},
@@ -157,7 +157,7 @@ func (r reconciler) ensureOperatorDeployment(
 		return false, err
 	}
 
-	return component.DeploymentReadyByKey(ctx, r.Client, client.ObjectKeyFromObject(dep))
+	return components.DeploymentReadyByKey(ctx, r.Client, client.ObjectKeyFromObject(dep))
 }
 
 func skquadOperatorEnv(p *platformv1alpha1.SkquadPlatform) []corev1.EnvVar {

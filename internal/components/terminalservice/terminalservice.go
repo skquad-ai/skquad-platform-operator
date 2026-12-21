@@ -32,7 +32,7 @@ import (
 	"sigs.k8s.io/controller-runtime/pkg/controller/controllerutil"
 
 	platformv1alpha1 "github.com/skquad-ai/skquad-platform-operator/api/v1alpha1"
-	"github.com/skquad-ai/skquad-platform-operator/internal/component"
+	"github.com/skquad-ai/skquad-platform-operator/internal/components"
 	"github.com/skquad-ai/skquad-platform-operator/internal/platform"
 )
 
@@ -42,17 +42,17 @@ func (r reconciler) reconcileTerminalService(
 	ctx context.Context, p *platformv1alpha1.SkquadPlatform,
 ) (bool, error) {
 	ns := platform.TerminalNamespaceName(p)
-	if err := component.EnsureQuarantineNamespace(ctx, r.Runtime, p, ns, platform.ComponentTerminalService); err != nil {
+	if err := components.EnsureQuarantineNamespace(ctx, r.Runtime, p, ns, platform.ComponentTerminalService); err != nil {
 		return false, err
 	}
-	if err := component.EnsureInternalToken(ctx, r.Runtime, p, platform.TerminalTokenSecretName(p), platform.ComponentTerminalService, ns); err != nil {
+	if err := components.EnsureInternalToken(ctx, r.Runtime, p, platform.TerminalTokenSecretName(p), platform.ComponentTerminalService, ns); err != nil {
 		return false, err
 	}
 	if err := r.ensureStepCAPasswords(ctx, p); err != nil {
 		return false, err
 	}
 	if recordingEnabled(p) {
-		if err := component.EnsureSecretOnce(ctx, r.Runtime, p, platform.TerminalRecordingSecretName(p), ns, platform.ComponentTerminalService, false,
+		if err := components.EnsureSecretOnce(ctx, r.Runtime, p, platform.TerminalRecordingSecretName(p), ns, platform.ComponentTerminalService, false,
 			func() (map[string]string, error) {
 				return map[string]string{"access-key": "", "secret-key": ""}, nil
 			}); err != nil {
@@ -71,7 +71,7 @@ func (r reconciler) reconcileTerminalService(
 	if err := r.ensureTerminalService(ctx, p); err != nil {
 		return false, err
 	}
-	if err := component.EnsureApiServerStatusRole(ctx, r.Runtime, p, ns, platform.TerminalServiceName(p)); err != nil {
+	if err := components.EnsureApiServerStatusRole(ctx, r.Runtime, p, ns, platform.TerminalServiceName(p)); err != nil {
 		return false, err
 	}
 	caReady, err := r.ensureStepCADeployment(ctx, p)
@@ -88,13 +88,13 @@ func (r reconciler) reconcileTerminalService(
 func (r reconciler) ensureStepCAPasswords(
 	ctx context.Context, p *platformv1alpha1.SkquadPlatform,
 ) error {
-	return component.EnsureSecretOnce(ctx, r.Runtime, p, platform.StepCAPasswordsName(p), platform.TerminalNamespaceName(p), platform.ComponentSSHCA, false,
+	return components.EnsureSecretOnce(ctx, r.Runtime, p, platform.StepCAPasswordsName(p), platform.TerminalNamespaceName(p), platform.ComponentSSHCA, false,
 		func() (map[string]string, error) {
-			ca, err := component.RandomPassword()
+			ca, err := components.RandomPassword()
 			if err != nil {
 				return nil, err
 			}
-			provisioner, err := component.RandomPassword()
+			provisioner, err := components.RandomPassword()
 			if err != nil {
 				return nil, err
 			}
@@ -435,7 +435,7 @@ func (r reconciler) ensureStepCADeployment(
 	}); err != nil {
 		return false, err
 	}
-	return component.DeploymentReadyByKey(ctx, r.Client, types.NamespacedName{
+	return components.DeploymentReadyByKey(ctx, r.Client, types.NamespacedName{
 		Name: platform.StepCAName(p), Namespace: platform.TerminalNamespaceName(p),
 	})
 }
@@ -448,7 +448,7 @@ func (r reconciler) ensureTerminalDeployment(
 
 	env := []corev1.EnvVar{
 		{Name: "SKQUAD_TERMINAL_PORT", Value: "8091"},
-		component.SecretEnv("SKQUAD_TERMINAL_INTERNAL_TOKEN", platform.TerminalTokenSecretName(p), "token"),
+		components.SecretEnv("SKQUAD_TERMINAL_INTERNAL_TOKEN", platform.TerminalTokenSecretName(p), "token"),
 		{Name: "SKQUAD_STEP_CA_URL", Value: platform.StepCAURL(p)},
 		{Name: "SKQUAD_STEP_CA_PROVISIONER", Value: stepCAProvisioner},
 		{Name: "SKQUAD_STEP_CA_PROVISIONER_PASSWORD_FILE", Value: "/secrets/step/provisioner-password.txt"},
@@ -461,8 +461,8 @@ func (r reconciler) ensureTerminalDeployment(
 		env = append(env,
 			corev1.EnvVar{Name: "SKQUAD_RECORDING_S3_ENDPOINT", Value: spec.Recording.Endpoint},
 			corev1.EnvVar{Name: "SKQUAD_RECORDING_S3_BUCKET", Value: bucket},
-			component.SecretEnv("SKQUAD_RECORDING_S3_ACCESS_KEY", platform.TerminalRecordingSecretName(p), "access-key"),
-			component.SecretEnv("SKQUAD_RECORDING_S3_SECRET_KEY", platform.TerminalRecordingSecretName(p), "secret-key"),
+			components.SecretEnv("SKQUAD_RECORDING_S3_ACCESS_KEY", platform.TerminalRecordingSecretName(p), "access-key"),
+			components.SecretEnv("SKQUAD_RECORDING_S3_SECRET_KEY", platform.TerminalRecordingSecretName(p), "secret-key"),
 			corev1.EnvVar{Name: "SKQUAD_RECORDING_S3_FORCE_PATH_STYLE", Value: "true"},
 		)
 	}
@@ -506,12 +506,12 @@ func (r reconciler) ensureTerminalDeployment(
 			}},
 			Env: env,
 			ReadinessProbe: &corev1.Probe{
-				ProbeHandler:        component.HTTPProbe("/readyz", "http"),
+				ProbeHandler:        components.HTTPProbe("/readyz", "http"),
 				InitialDelaySeconds: 3,
 				PeriodSeconds:       5,
 			},
 			LivenessProbe: &corev1.Probe{
-				ProbeHandler:        component.HTTPProbe("/healthz", "http"),
+				ProbeHandler:        components.HTTPProbe("/healthz", "http"),
 				InitialDelaySeconds: 10,
 				PeriodSeconds:       15,
 			},
@@ -531,7 +531,7 @@ func (r reconciler) ensureTerminalDeployment(
 	}); err != nil {
 		return false, err
 	}
-	return component.DeploymentReadyByKey(ctx, r.Client, types.NamespacedName{
+	return components.DeploymentReadyByKey(ctx, r.Client, types.NamespacedName{
 		Name: platform.TerminalServiceName(p), Namespace: platform.TerminalNamespaceName(p),
 	})
 }
@@ -539,8 +539,8 @@ func (r reconciler) ensureTerminalDeployment(
 func (r reconciler) removeTerminalService(
 	ctx context.Context, p *platformv1alpha1.SkquadPlatform,
 ) error {
-	if err := component.DeleteOwned(ctx, r.Runtime, p, platform.TerminalTokenSecretName(p), &corev1.Secret{}); err != nil {
+	if err := components.DeleteOwned(ctx, r.Runtime, p, platform.TerminalTokenSecretName(p), &corev1.Secret{}); err != nil {
 		return err
 	}
-	return component.DeleteQuarantineNamespace(ctx, r.Runtime, platform.TerminalNamespaceName(p))
+	return components.DeleteQuarantineNamespace(ctx, r.Runtime, platform.TerminalNamespaceName(p))
 }

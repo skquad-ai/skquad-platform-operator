@@ -22,16 +22,16 @@ import (
 	"context"
 
 	platformv1alpha1 "github.com/skquad-ai/skquad-platform-operator/api/v1alpha1"
-	"github.com/skquad-ai/skquad-platform-operator/internal/component"
+	"github.com/skquad-ai/skquad-platform-operator/internal/components"
 	"github.com/skquad-ai/skquad-platform-operator/internal/platform"
 )
 
-type reconciler struct{ component.Runtime }
+type reconciler struct{ components.Runtime }
 
 // Console is the web-console component.
 type Console struct{ reconciler }
 
-func NewConsole(rt component.Runtime) Console { return Console{reconciler{rt}} }
+func NewConsole(rt components.Runtime) Console { return Console{reconciler{rt}} }
 
 func (Console) Enabled(p *platformv1alpha1.SkquadPlatform) bool {
 	return platform.WebConsoleEnabled(p)
@@ -39,12 +39,12 @@ func (Console) Enabled(p *platformv1alpha1.SkquadPlatform) bool {
 
 func (c Console) Reconcile(
 	ctx context.Context, p *platformv1alpha1.SkquadPlatform,
-) ([]component.Status, error) {
+) ([]components.Status, error) {
 	ready, err := c.reconcileWebConsole(ctx, p)
 	if err != nil {
 		return nil, err
 	}
-	return []component.Status{{Name: platform.ComponentWebConsole, Ready: ready}}, nil
+	return []components.Status{{Name: platform.ComponentWebConsole, Ready: ready}}, nil
 }
 
 func (c Console) Remove(ctx context.Context, p *platformv1alpha1.SkquadPlatform) error {
@@ -54,7 +54,7 @@ func (c Console) Remove(ctx context.Context, p *platformv1alpha1.SkquadPlatform)
 // Embedder is the embedder component.
 type Embedder struct{ reconciler }
 
-func NewEmbedder(rt component.Runtime) Embedder { return Embedder{reconciler{rt}} }
+func NewEmbedder(rt components.Runtime) Embedder { return Embedder{reconciler{rt}} }
 
 func (Embedder) Enabled(p *platformv1alpha1.SkquadPlatform) bool {
 	return platform.EmbedderEnabled(p)
@@ -62,12 +62,12 @@ func (Embedder) Enabled(p *platformv1alpha1.SkquadPlatform) bool {
 
 func (c Embedder) Reconcile(
 	ctx context.Context, p *platformv1alpha1.SkquadPlatform,
-) ([]component.Status, error) {
+) ([]components.Status, error) {
 	ready, err := c.reconcileEmbedder(ctx, p)
 	if err != nil {
 		return nil, err
 	}
-	return []component.Status{{Name: platform.ComponentEmbedder, Ready: ready}}, nil
+	return []components.Status{{Name: platform.ComponentEmbedder, Ready: ready}}, nil
 }
 
 func (c Embedder) Remove(ctx context.Context, p *platformv1alpha1.SkquadPlatform) error {

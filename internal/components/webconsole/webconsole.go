@@ -30,7 +30,7 @@ import (
 	"sigs.k8s.io/controller-runtime/pkg/controller/controllerutil"
 
 	platformv1alpha1 "github.com/skquad-ai/skquad-platform-operator/api/v1alpha1"
-	"github.com/skquad-ai/skquad-platform-operator/internal/component"
+	"github.com/skquad-ai/skquad-platform-operator/internal/components"
 	"github.com/skquad-ai/skquad-platform-operator/internal/platform"
 )
 
@@ -66,7 +66,7 @@ func (r reconciler) reconcileEmbedder(
 	}
 	if _, err := controllerutil.CreateOrUpdate(ctx, r.Client, dep, func() error {
 		dep.Labels = platform.LabelsFor(p, platform.ComponentEmbedder)
-		dep.Spec.Replicas = component.ReplicasOrOne(spec.Replicas)
+		dep.Spec.Replicas = components.ReplicasOrOne(spec.Replicas)
 		dep.Spec.Selector = &metav1.LabelSelector{MatchLabels: platform.SelectorFor(p, platform.ComponentEmbedder)}
 		dep.Spec.Strategy = appsv1.DeploymentStrategy{Type: appsv1.RecreateDeploymentStrategyType}
 		dep.Spec.Template.Labels = platform.LabelsFor(p, platform.ComponentEmbedder)
@@ -89,14 +89,14 @@ func (r reconciler) reconcileEmbedder(
 			VolumeMounts: []corev1.VolumeMount{{Name: "tmp", MountPath: "/tmp"}},
 			Resources:    platform.WithMemoryDefaults(spec.Resources, "1Gi", "4Gi"),
 			ReadinessProbe: &corev1.Probe{
-				ProbeHandler:        component.HTTPProbe("/health", "http"),
+				ProbeHandler:        components.HTTPProbe("/health", "http"),
 				InitialDelaySeconds: 5,
 				PeriodSeconds:       5,
 				TimeoutSeconds:      3,
 				FailureThreshold:    60,
 			},
 			LivenessProbe: &corev1.Probe{
-				ProbeHandler:        component.HTTPProbe("/health", "http"),
+				ProbeHandler:        components.HTTPProbe("/health", "http"),
 				InitialDelaySeconds: 30,
 				PeriodSeconds:       15,
 				TimeoutSeconds:      5,
@@ -108,7 +108,7 @@ func (r reconciler) reconcileEmbedder(
 		return false, err
 	}
 
-	return component.DeploymentReadyByKey(ctx, r.Client, client.ObjectKeyFromObject(dep))
+	return components.DeploymentReadyByKey(ctx, r.Client, client.ObjectKeyFromObject(dep))
 }
 
 func (r reconciler) reconcileWebConsole(
@@ -139,7 +139,7 @@ func (r reconciler) reconcileWebConsole(
 	}
 	if _, err := controllerutil.CreateOrUpdate(ctx, r.Client, dep, func() error {
 		dep.Labels = platform.LabelsFor(p, platform.ComponentWebConsole)
-		dep.Spec.Replicas = component.ReplicasOrOne(spec.Replicas)
+		dep.Spec.Replicas = components.ReplicasOrOne(spec.Replicas)
 		dep.Spec.Selector = &metav1.LabelSelector{MatchLabels: platform.SelectorFor(p, platform.ComponentWebConsole)}
 		dep.Spec.Template.Labels = platform.LabelsFor(p, platform.ComponentWebConsole)
 		dep.Spec.Template.Spec.AutomountServiceAccountToken = ptr.To(false)
@@ -174,7 +174,7 @@ func (r reconciler) reconcileWebConsole(
 		return false, err
 	}
 
-	return component.DeploymentReadyByKey(ctx, r.Client, client.ObjectKeyFromObject(dep))
+	return components.DeploymentReadyByKey(ctx, r.Client, client.ObjectKeyFromObject(dep))
 }
 
 func webConsoleEnv(p *platformv1alpha1.SkquadPlatform) []corev1.EnvVar {
@@ -210,7 +210,7 @@ func webConsoleEnv(p *platformv1alpha1.SkquadPlatform) []corev1.EnvVar {
 			corev1.EnvVar{Name: "SKQUAD_OIDC_CLIENT_ID", Value: p.Spec.OIDC.Audience},
 		)
 		if ref := cmp.Or(spec.OIDCSecret, p.Spec.OIDC.ClientSecret); ref != nil {
-			env = append(env, component.OptionalSecretEnv("SKQUAD_OIDC_CLIENT_SECRET", ref.Name, cmp.Or(ref.Key, "client-secret")))
+			env = append(env, components.OptionalSecretEnv("SKQUAD_OIDC_CLIENT_SECRET", ref.Name, cmp.Or(ref.Key, "client-secret")))
 		}
 		if spec.PublicBaseURL != "" {
 			env = append(env, corev1.EnvVar{
@@ -226,13 +226,13 @@ func webConsoleEnv(p *platformv1alpha1.SkquadPlatform) []corev1.EnvVar {
 func (r reconciler) removeEmbedder(
 	ctx context.Context, p *platformv1alpha1.SkquadPlatform,
 ) error {
-	return component.DeleteOwned(ctx, r.Runtime, p, platform.EmbedderName(p),
+	return components.DeleteOwned(ctx, r.Runtime, p, platform.EmbedderName(p),
 		&appsv1.Deployment{}, &corev1.Service{})
 }
 
 func (r reconciler) removeWebConsole(
 	ctx context.Context, p *platformv1alpha1.SkquadPlatform,
 ) error {
-	return component.DeleteOwned(ctx, r.Runtime, p, platform.WebConsoleName(p),
+	return components.DeleteOwned(ctx, r.Runtime, p, platform.WebConsoleName(p),
 		&appsv1.Deployment{}, &corev1.Service{})
 }

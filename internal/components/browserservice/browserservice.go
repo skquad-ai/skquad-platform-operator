@@ -32,7 +32,7 @@ import (
 	"sigs.k8s.io/controller-runtime/pkg/controller/controllerutil"
 
 	platformv1alpha1 "github.com/skquad-ai/skquad-platform-operator/api/v1alpha1"
-	"github.com/skquad-ai/skquad-platform-operator/internal/component"
+	"github.com/skquad-ai/skquad-platform-operator/internal/components"
 	"github.com/skquad-ai/skquad-platform-operator/internal/platform"
 )
 
@@ -42,10 +42,10 @@ func (r reconciler) reconcileBrowserService(
 	ctx context.Context, p *platformv1alpha1.SkquadPlatform,
 ) (bool, error) {
 	ns := platform.BrowserNamespaceName(p)
-	if err := component.EnsureQuarantineNamespace(ctx, r.Runtime, p, ns, platform.ComponentBrowserService); err != nil {
+	if err := components.EnsureQuarantineNamespace(ctx, r.Runtime, p, ns, platform.ComponentBrowserService); err != nil {
 		return false, err
 	}
-	if err := component.EnsureInternalToken(ctx, r.Runtime, p, platform.BrowserTokenSecretName(p), platform.ComponentBrowserService, ns); err != nil {
+	if err := components.EnsureInternalToken(ctx, r.Runtime, p, platform.BrowserTokenSecretName(p), platform.ComponentBrowserService, ns); err != nil {
 		return false, err
 	}
 	if err := r.ensureBrowserCustodySecret(ctx, p); err != nil {
@@ -57,7 +57,7 @@ func (r reconciler) reconcileBrowserService(
 	if err := r.ensureBrowserService(ctx, p); err != nil {
 		return false, err
 	}
-	if err := component.EnsureApiServerStatusRole(ctx, r.Runtime, p, ns, platform.BrowserServiceName(p)); err != nil {
+	if err := components.EnsureApiServerStatusRole(ctx, r.Runtime, p, ns, platform.BrowserServiceName(p)); err != nil {
 		return false, err
 	}
 	if err := r.ensureOperatorBrowserRole(ctx, p); err != nil {
@@ -75,7 +75,7 @@ func (r reconciler) ensureOperatorBrowserRole(
 	role := &rbacv1.Role{ObjectMeta: metav1.ObjectMeta{Name: name, Namespace: ns}}
 	if _, err := controllerutil.CreateOrUpdate(ctx, r.Client, role, func() error {
 		role.Labels = platform.LabelsFor(p, platform.ComponentOperator)
-		role.Rules = component.BrowserWorkloadRules()
+		role.Rules = components.BrowserWorkloadRules()
 		return nil
 	}); err != nil {
 		return err
@@ -102,7 +102,7 @@ func (r reconciler) ensureOperatorBrowserRole(
 func (r reconciler) ensureBrowserCustodySecret(
 	ctx context.Context, p *platformv1alpha1.SkquadPlatform,
 ) error {
-	return component.EnsureSecretOnce(ctx, r.Runtime, p, platform.BrowserMcpCustodySecretName, p.Namespace, platform.ComponentToolGateway, true,
+	return components.EnsureSecretOnce(ctx, r.Runtime, p, platform.BrowserMcpCustodySecretName, p.Namespace, platform.ComponentToolGateway, true,
 		func() (map[string]string, error) {
 			var home corev1.Secret
 			key := types.NamespacedName{Name: platform.BrowserTokenSecretName(p), Namespace: p.Namespace}
@@ -274,7 +274,7 @@ func (r reconciler) ensureBrowserDeployment(
 				{Name: "PORT", Value: "8090"},
 				{Name: "POOL_SIZE", Value: "4"},
 				{Name: "BROWSER_PROXY", Value: platform.HTTPProxyURL(p)},
-				component.SecretEnv("BROWSER_INTERNAL_TOKEN", platform.BrowserTokenSecretName(p), "token"),
+				components.SecretEnv("BROWSER_INTERNAL_TOKEN", platform.BrowserTokenSecretName(p), "token"),
 				{Name: "HOME", Value: "/tmp"},
 			},
 			VolumeMounts: []corev1.VolumeMount{
@@ -288,14 +288,14 @@ func (r reconciler) ensureBrowserDeployment(
 				Capabilities:             &corev1.Capabilities{Drop: []corev1.Capability{"ALL"}},
 			},
 			ReadinessProbe: &corev1.Probe{
-				ProbeHandler:        component.HTTPProbe("/healthz", "http"),
+				ProbeHandler:        components.HTTPProbe("/healthz", "http"),
 				InitialDelaySeconds: 5,
 				PeriodSeconds:       10,
 				TimeoutSeconds:      3,
 				FailureThreshold:    3,
 			},
 			LivenessProbe: &corev1.Probe{
-				ProbeHandler:        component.HTTPProbe("/healthz", "http"),
+				ProbeHandler:        components.HTTPProbe("/healthz", "http"),
 				InitialDelaySeconds: 10,
 				PeriodSeconds:       20,
 				TimeoutSeconds:      3,
@@ -307,7 +307,7 @@ func (r reconciler) ensureBrowserDeployment(
 	}); err != nil {
 		return false, err
 	}
-	return component.DeploymentReadyByKey(ctx, r.Client, types.NamespacedName{
+	return components.DeploymentReadyByKey(ctx, r.Client, types.NamespacedName{
 		Name: platform.BrowserServiceName(p), Namespace: platform.BrowserNamespaceName(p),
 	})
 }
@@ -315,11 +315,11 @@ func (r reconciler) ensureBrowserDeployment(
 func (r reconciler) removeBrowserService(
 	ctx context.Context, p *platformv1alpha1.SkquadPlatform,
 ) error {
-	if err := component.DeleteOwned(ctx, r.Runtime, p, platform.BrowserMcpCustodySecretName, &corev1.Secret{}); err != nil {
+	if err := components.DeleteOwned(ctx, r.Runtime, p, platform.BrowserMcpCustodySecretName, &corev1.Secret{}); err != nil {
 		return err
 	}
-	if err := component.DeleteOwned(ctx, r.Runtime, p, platform.BrowserTokenSecretName(p), &corev1.Secret{}); err != nil {
+	if err := components.DeleteOwned(ctx, r.Runtime, p, platform.BrowserTokenSecretName(p), &corev1.Secret{}); err != nil {
 		return err
 	}
-	return component.DeleteQuarantineNamespace(ctx, r.Runtime, platform.BrowserNamespaceName(p))
+	return components.DeleteQuarantineNamespace(ctx, r.Runtime, platform.BrowserNamespaceName(p))
 }

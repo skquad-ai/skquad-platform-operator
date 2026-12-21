@@ -26,22 +26,22 @@ import (
 	logf "sigs.k8s.io/controller-runtime/pkg/log"
 
 	platformv1alpha1 "github.com/skquad-ai/skquad-platform-operator/api/v1alpha1"
-	"github.com/skquad-ai/skquad-platform-operator/internal/component"
+	"github.com/skquad-ai/skquad-platform-operator/internal/components"
 	"github.com/skquad-ai/skquad-platform-operator/internal/platform"
 )
 
-type reconciler struct{ component.Runtime }
+type reconciler struct{ components.Runtime }
 
 // Postgres is the database component, bundled or external.
 type Postgres struct{ reconciler }
 
-func New(rt component.Runtime) Postgres { return Postgres{reconciler{rt}} }
+func New(rt components.Runtime) Postgres { return Postgres{reconciler{rt}} }
 
 func (Postgres) Enabled(*platformv1alpha1.SkquadPlatform) bool { return true }
 
 func (c Postgres) Reconcile(
 	ctx context.Context, p *platformv1alpha1.SkquadPlatform,
-) ([]component.Status, error) {
+) ([]components.Status, error) {
 	var ready bool
 	var err error
 	if p.Spec.Database.Mode == platformv1alpha1.DatabaseExternal {
@@ -51,7 +51,7 @@ func (c Postgres) Reconcile(
 	}
 	if errors.Is(err, ErrOrphanedPostgresVolume) {
 		logf.FromContext(ctx).Info("refusing to reconcile", "reason", "orphaned postgres volume")
-		return []component.Status{{Name: platform.ComponentPostgres, Ready: false}}, &component.Degraded{
+		return []components.Status{{Name: platform.ComponentPostgres, Ready: false}}, &components.Degraded{
 			Reason: "OrphanedDatabaseVolume",
 			Message: fmt.Sprintf("the volume data-%s-0 exists but Secret %s, which held its password, does not. "+
 				"Postgres stores only a hash, so the password cannot be recovered. "+
@@ -62,7 +62,7 @@ func (c Postgres) Reconcile(
 	if err != nil {
 		return nil, err
 	}
-	return []component.Status{{Name: platform.ComponentPostgres, Ready: ready}}, nil
+	return []components.Status{{Name: platform.ComponentPostgres, Ready: ready}}, nil
 }
 
 func (Postgres) Remove(context.Context, *platformv1alpha1.SkquadPlatform) error { return nil }

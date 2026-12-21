@@ -62,12 +62,6 @@ spec:
             properties:
               authMode:
                 default: token
-                description: |-
-                  AuthMode for the control plane. "oidc" validates bearer tokens from
-                  the configured issuer. "token" (the default) signs people in with a
-                  Kubernetes ServiceAccount token; it needs upstream 0.2.715 or later.
-                  "dev" turns authentication off and requires
-                  devAuth.acknowledgeInsecure.
                 enum:
                 - oidc
                 - token
@@ -1636,8 +1630,8 @@ spec:
               profile:
                 default: standard
                 description: |-
-                  Profile selects the component set. minimal is the control plane and
-                  its gateways; standard adds the console and embedder.
+                  Profile selects which components a platform runs. Per-component Enabled
+                  overrides it.
                 enum:
                 - minimal
                 - standard
@@ -1647,18 +1641,13 @@ spec:
                 description: Registry holding the component images.
                 type: string
               tokenAuth:
-                description: TokenAuth is only read when AuthMode is token.
                 properties:
                   additionalAdmins:
-                    description: |-
-                      AdditionalAdmins are further ServiceAccounts admitted as platform
-                      admin, each as system:serviceaccount:<namespace>:<name>.
                     items:
                       type: string
                     type: array
                   audience:
                     default: skquad-console
-                    description: Audience a sign-in token must carry.
                     type: string
                 type: object
               version:

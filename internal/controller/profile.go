@@ -56,9 +56,6 @@ func embedderEnabled(p *platformv1alpha1.SkquadPlatform) bool {
 	return override(p.Spec.Components.Embedder.Enabled, atLeastStandard(p))
 }
 
-// The quarantined services are in no profile: each is turned on only by its
-// own switch.
-
 func browserServiceEnabled(p *platformv1alpha1.SkquadPlatform) bool {
 	return override(p.Spec.Components.BrowserService.Enabled, false)
 }

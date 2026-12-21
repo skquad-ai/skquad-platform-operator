@@ -108,8 +108,6 @@ func apiServerTokenReviewName(p *platformv1alpha1.SkquadPlatform) string {
 	return p.Namespace + ":" + apiServerName(p)
 }
 
-// tokenAdminName is the ServiceAccount `kubectl create token` mints console
-// sign-in tokens for in token mode. It carries no RBAC.
 func tokenAdminName(p *platformv1alpha1.SkquadPlatform) string {
 	return p.Name + "-admin"
 }

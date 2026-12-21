@@ -246,8 +246,6 @@ func webConsoleEnv(p *platformv1alpha1.SkquadPlatform) []corev1.EnvVar {
 		})
 	}
 
-	// In token mode the console forwards /api/v1 to the api-server, so a
-	// port-forward of the web Service alone is a working install.
 	if p.Spec.AuthMode == platformv1alpha1.AuthModeToken {
 		env = append(env,
 			corev1.EnvVar{Name: "SKQUAD_API_FORWARD", Value: "true"},

@@ -218,8 +218,6 @@ func (r *SkquadPlatformReconciler) ensureApiServerTokenReviewRBAC(
 	return err
 }
 
-// ensureTokenAdminServiceAccount creates the admin ServiceAccount token
-// mode signs people in as, and deletes it in any other mode.
 func (r *SkquadPlatformReconciler) ensureTokenAdminServiceAccount(
 	ctx context.Context, p *platformv1alpha1.SkquadPlatform,
 ) error {
@@ -244,7 +242,6 @@ func tokenAudience(p *platformv1alpha1.SkquadPlatform) string {
 	return "skquad-console"
 }
 
-// tokenSignInCommand is shown on the console's sign-in screen.
 func tokenSignInCommand(p *platformv1alpha1.SkquadPlatform) string {
 	return fmt.Sprintf("kubectl -n %s create token %s --audience=%s --duration=8h",
 		p.Namespace, tokenAdminName(p), tokenAudience(p))

@@ -113,8 +113,6 @@ var _ = Describe("Auth mode", func() {
 		})
 
 		It("defaults a platform that names no auth mode to token", func() {
-			// The Go struct cannot leave authMode out (not omitempty), so
-			// write the YAML a person would: no authMode key at all.
 			u := &unstructured.Unstructured{Object: map[string]any{
 				"apiVersion": "platform.skquad.ai/v1alpha1",
 				"kind":       "SkquadPlatform",

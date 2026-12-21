@@ -109,8 +109,6 @@ case "$PROFILE" in
   *) die "SKQUAD_PROFILE must be 'minimal' or 'standard', got '$PROFILE'" ;;
 esac
 
-# Token mode needs skquad 0.2.715 or later. Only a plain x.y.z pin can be
-# checked here.
 if [ "$AUTH_MODE" = "token" ]; then
   case "$VERSION" in
     [0-9]*.[0-9]*.[0-9]*)

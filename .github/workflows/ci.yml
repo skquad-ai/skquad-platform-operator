@@ -46,8 +46,8 @@ jobs:
           fetch-depth: 0
 
       # The cluster install tests take about fifteen minutes each, so a pull
-      # request runs them only when it touches what they exercise. The
-      # nightly run covers everything else.
+      # request runs only the kind one, and only when it touches what they
+      # exercise. Every merge to main runs all three flavors.
       - name: Decide whether the install tests apply
         id: diff
         env:
@@ -71,7 +71,7 @@ jobs:
     strategy:
       fail-fast: false
       matrix:
-        flavor: [kind]
+        flavor: ${{ fromJSON(github.event_name == 'pull_request' && '["kind"]' || '["k3s","minikube","kind"]') }}
     uses: ./.github/workflows/install-test.yml
     with:
       flavor: ${{ matrix.flavor }}

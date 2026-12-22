@@ -25,7 +25,7 @@ jobs:
     name: Build and publish
     runs-on: ubuntu-latest
     permissions:
-      contents: write      # create the release and upload install.yaml
+      contents: write      # create the release and upload its assets
       packages: write      # push to ghcr.io
       id-token: write      # sign the provenance attestation
       attestations: write  # and store it against the repository
@@ -122,27 +122,38 @@ jobs:
           make build-installer IMG="${REGISTRY}/${IMAGE_NAME}:${version#v}"
           test -s dist/install.yaml
 
+      - name: Stamp the install scripts
+        run: bash hack/stamp-installer.sh "${{ github.event.inputs.tag || github.ref_name }}" dist
+
       - name: Publish the release
         uses: softprops/action-gh-release@v3
         with:
           tag_name: ${{ github.event.inputs.tag || github.ref_name }}
           generate_release_notes: true
-          files: dist/install.yaml
+          files: |
+            dist/install.yaml
+            dist/install.sh
+            dist/uninstall.sh
           body: |
             ## Install
 
             ```sh
-            curl -fsSL https://raw.githubusercontent.com/${{ github.repository }}/main/install.sh | bash
+            curl -fsSL https://github.com/${{ github.repository }}/releases/download/${{ github.event.inputs.tag || github.ref_name }}/install.sh | bash
             ```
 
-            That installs this operator, the Squad and Agent CRDs, and a
-            platform in token mode: you sign in to the console with a
-            Kubernetes token the script shows how to mint. For a deployment
-            with an identity provider pass `--auth-mode oidc`.
+            That installs this release of the operator, the Squad and Agent
+            CRDs, and a platform in token mode: you sign in to the console
+            with a Kubernetes token the script shows how to mint. For a
+            deployment with an identity provider pass `--auth-mode oidc`.
 
-            To pin this version rather than the latest release:
+            To follow the newest release instead:
 
             ```sh
-            curl -fsSL https://raw.githubusercontent.com/${{ github.repository }}/main/install.sh \
-              | SKQUAD_REF=${{ github.event.inputs.tag || github.ref_name }} bash
+            curl -fsSL https://github.com/${{ github.repository }}/releases/latest/download/install.sh | bash
+            ```
+
+            To remove it:
+
+            ```sh
+            curl -fsSL https://github.com/${{ github.repository }}/releases/download/${{ github.event.inputs.tag || github.ref_name }}/uninstall.sh | bash
             ```

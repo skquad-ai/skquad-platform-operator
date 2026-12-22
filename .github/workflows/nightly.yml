@@ -1,14 +1,20 @@
 name: Nightly
 
 # The checks that can break while nobody pushes: a vulnerability published
-# today in the code, its dependencies or the image, a change to the chart in the skquad repository, a new Kubernetes or
-# CNI release. Each of the three single-node flavors installs the real
-# platform with install.sh, then removes it again with uninstall.sh.
+# today in the code, its dependencies or the image, a change to the chart in
+# the skquad repository, a new Kubernetes or CNI release. Each of the three
+# single-node flavors installs the latest published release with the
+# one-line install.sh, then removes it again with uninstall.sh.
+#
+# It runs at midnight in Adelaide. GitHub cron is UTC only and Adelaide moves
+# between UTC+10:30 and UTC+9:30, so it is scheduled at both 13:30 and 14:30
+# UTC and the gate job lets through only the one that falls in the midnight
+# hour there.
 
 on:
   schedule:
-    # 04:11 ACDT (17:41 UTC). Odd minute to stay out of the cron herd.
-    - cron: "41 17 * * *"
+    - cron: "30 13 * * *"
+    - cron: "30 14 * * *"
   workflow_dispatch:
 
 permissions:
@@ -19,16 +25,44 @@ concurrency:
   cancel-in-progress: false
 
 jobs:
+  gate:
+    name: Midnight in Adelaide
+    runs-on: ubuntu-latest
+    timeout-minutes: 5
+    outputs:
+      run: ${{ steps.hour.outputs.run }}
+    steps:
+      - name: Check the hour in Adelaide
+        id: hour
+        env:
+          EVENT: ${{ github.event_name }}
+        run: |
+          hour="$(TZ=Australia/Adelaide date +%H)"
+          echo "Adelaide hour: $hour"
+          if [ "$EVENT" != "schedule" ] || [ "$hour" = "00" ]; then
+            echo "run=true" >> "$GITHUB_OUTPUT"
+          else
+            echo "run=false" >> "$GITHUB_OUTPUT"
+          fi
+
   security:
+    needs: gate
+    if: needs.gate.outputs.run == 'true'
     uses: ./.github/workflows/security.yml
 
   image-scan:
+    needs: gate
+    if: needs.gate.outputs.run == 'true'
     uses: ./.github/workflows/image-scan.yml
 
   chart-drift:
+    needs: gate
+    if: needs.gate.outputs.run == 'true'
     uses: ./.github/workflows/chart-drift.yml
 
   install:
+    needs: gate
+    if: needs.gate.outputs.run == 'true'
     strategy:
       fail-fast: false
       matrix:
@@ -36,11 +70,12 @@ jobs:
     uses: ./.github/workflows/install-test.yml
     with:
       flavor: ${{ matrix.flavor }}
+      release: true
 
   report:
     name: Report failures
     if: always() && (contains(needs.*.result, 'failure') || contains(needs.*.result, 'cancelled'))
-    needs: [security, image-scan, chart-drift, install]
+    needs: [gate, security, image-scan, chart-drift, install]
     runs-on: ubuntu-latest
     timeout-minutes: 5
     permissions:

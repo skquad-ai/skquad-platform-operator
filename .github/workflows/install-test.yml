@@ -88,11 +88,11 @@ jobs:
           kubectl get nodes -o wide
 
       - name: Install skquad
-        timeout-minutes: 30
+        timeout-minutes: 20
         env:
           SKQUAD_MANIFEST: dist/install.yaml
           SKQUAD_OPERATOR_IMAGE: ${{ env.OPERATOR_IMAGE }}
-          SKQUAD_TIMEOUT: "1500"
+          SKQUAD_TIMEOUT: "900"
         run: bash install.sh --yes
 
       - name: Check the platform and the fence ranges

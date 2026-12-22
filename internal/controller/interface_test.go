@@ -24,6 +24,7 @@ import (
 	appsv1 "k8s.io/api/apps/v1"
 	corev1 "k8s.io/api/core/v1"
 	"k8s.io/apimachinery/pkg/api/errors"
+	"k8s.io/apimachinery/pkg/api/resource"
 	metav1 "k8s.io/apimachinery/pkg/apis/meta/v1"
 	"k8s.io/apimachinery/pkg/types"
 	"k8s.io/utils/ptr"
@@ -82,6 +83,9 @@ var _ = Describe("Interface phase", func() {
 		Expect(embedder.Spec.Strategy.Type).To(Equal(appsv1.RecreateDeploymentStrategyType))
 		Expect(embedder.Spec.Template.Spec.Containers[0].ReadinessProbe.FailureThreshold).
 			To(Equal(int32(60)))
+		res := embedder.Spec.Template.Spec.Containers[0].Resources
+		Expect(res.Requests).To(HaveKeyWithValue(corev1.ResourceMemory, resource.MustParse("2Gi")))
+		Expect(res.Limits).To(HaveKeyWithValue(corev1.ResourceMemory, resource.MustParse("6Gi")))
 	})
 
 	It("tells the control plane where the embedder is, only when it runs", func() {

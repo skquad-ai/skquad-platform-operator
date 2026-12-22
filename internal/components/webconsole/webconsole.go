@@ -87,7 +87,7 @@ func (r reconciler) reconcileEmbedder(
 				Protocol:      corev1.ProtocolTCP,
 			}},
 			VolumeMounts: []corev1.VolumeMount{{Name: "tmp", MountPath: "/tmp"}},
-			Resources:    platform.WithMemoryDefaults(spec.Resources, "1Gi", "4Gi"),
+			Resources:    platform.WithMemoryDefaults(spec.Resources, "2Gi", "6Gi"),
 			ReadinessProbe: &corev1.Probe{
 				ProbeHandler:        components.HTTPProbe("/health", "http"),
 				InitialDelaySeconds: 5,

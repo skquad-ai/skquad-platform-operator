@@ -261,7 +261,7 @@ spec:
 ```
 
 Every component gets a default memory request and limit (the embedder the
-largest, at 1Gi/4Gi, because it holds its model in RAM), so the pods pass
+largest, at 2Gi/6Gi, because it holds its model in RAM and peaks near 4.3Gi), so the pods pass
 cluster policies that require limits. Set
 `spec.components.<name>.resources` to size a component yourself; whatever
 you set there wins, and the defaults only fill what you leave open.

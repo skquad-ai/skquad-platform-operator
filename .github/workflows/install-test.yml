@@ -133,8 +133,9 @@ jobs:
           echo "::endgroup::"
           for pod in $(kubectl -n skquad get pods --no-headers 2>/dev/null | awk '$2 !~ /^([0-9]+)\/\1$/ {print $1}'); do
             echo "::group::$pod"
-            kubectl -n skquad describe pod "$pod" | tail -40 || true
+            kubectl -n skquad describe pod "$pod" | sed -n '/^Containers:/,/^Conditions:/p' || true
             kubectl -n skquad logs "$pod" --all-containers --tail=40 || true
+            kubectl -n skquad logs "$pod" --all-containers --previous --tail=40 || true
             echo "::endgroup::"
           done
 

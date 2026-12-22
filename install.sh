@@ -272,16 +272,22 @@ if [ "$PROFILE" = "standard" ]; then
     CLUSTER_CIDRS="${CLUSTER_CIDRS// /}"
     valid_cidrs "$CLUSTER_CIDRS" \
       || die "SKQUAD_CLUSTER_CIDRS must be ranges such as 10.244.0.0/16,10.96.0.0/12, got '$CLUSTER_CIDRS'"
+    cidrs_source="as you set them"
   else
     CLUSTER_CIDRS="$(kubectl -n "$NAMESPACE" get skquadplatform "$PLATFORM_NAME" \
       -o jsonpath='{range .spec.components.toolGateway.clusterCIDRs[*]}{@}{"\n"}{end}' 2>/dev/null \
       | paste -sd, - || true)"
+    cidrs_source="kept from the existing platform"
     if [ -z "$CLUSTER_CIDRS" ]; then
       detect_cluster_cidrs
       CLUSTER_CIDRS="$SUGGESTED_CIDRS"
+      cidrs_source="detected from this cluster"
+      [ "$CLUSTER_CIDRS" != "$DEFAULT_CLUSTER_CIDRS" ] || cidrs_source="the defaults"
     fi
   fi
-  say "  cluster ranges: ${dim}${CLUSTER_CIDRS}${off}"
+  say "  The tool gateway may reach the internet, but not these in-cluster ranges:"
+  say "    ${bold}${CLUSTER_CIDRS}${off} ${dim}(${cidrs_source})${off}"
+  say "${dim}  Change them later in spec.components.toolGateway.clusterCIDRs.${off}"
   [ "$CLUSTER_CIDRS" != "$DEFAULT_CLUSTER_CIDRS" ] || CLUSTER_CIDRS=""
 fi
 kubectl create namespace "$NAMESPACE" --dry-run=client -o yaml | kubectl apply -f - >/dev/null

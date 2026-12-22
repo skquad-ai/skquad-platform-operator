@@ -1,8 +1,7 @@
 name: Lint
 
 on:
-  push:
-  pull_request:
+  workflow_call:
 
 jobs:
   # Its own job rather than a step on the linter, so a drifted image tag

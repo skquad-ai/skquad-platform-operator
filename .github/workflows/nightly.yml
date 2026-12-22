@@ -1,0 +1,66 @@
+name: Nightly
+
+# The checks that can break while nobody pushes: a vulnerability published
+# today, a change to the chart in the skquad repository, a new Kubernetes or
+# CNI release. Each of the three single-node flavors installs the real
+# platform with install.sh, then removes it again with uninstall.sh.
+
+on:
+  schedule:
+    # 04:11 ACDT (17:41 UTC). Odd minute to stay out of the cron herd.
+    - cron: "41 17 * * *"
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+concurrency:
+  group: nightly
+  cancel-in-progress: false
+
+jobs:
+  security:
+    uses: ./.github/workflows/security.yml
+
+  chart-drift:
+    uses: ./.github/workflows/chart-drift.yml
+
+  install:
+    strategy:
+      fail-fast: false
+      matrix:
+        flavor: [k3s, minikube, kind]
+    uses: ./.github/workflows/install-test.yml
+    with:
+      flavor: ${{ matrix.flavor }}
+
+  report:
+    name: Report failures
+    if: always() && (contains(needs.*.result, 'failure') || contains(needs.*.result, 'cancelled'))
+    needs: [security, chart-drift, install]
+    runs-on: ubuntu-latest
+    timeout-minutes: 5
+    permissions:
+      issues: write
+    env:
+      GH_TOKEN: ${{ github.token }}
+      SECURITY: ${{ needs.security.result }}
+      CHART_DRIFT: ${{ needs.chart-drift.result }}
+      INSTALL: ${{ needs.install.result }}
+      RUN_URL: ${{ github.server_url }}/${{ github.repository }}/actions/runs/${{ github.run_id }}
+    steps:
+      - name: Open or update the failure issue
+        run: |
+          set -euo pipefail
+          body="$(printf 'Nightly run: %s\n\n- security: %s\n- chart drift: %s\n- cluster installs: %s\n' \
+            "$RUN_URL" "$SECURITY" "$CHART_DRIFT" "$INSTALL")"
+          number="$(gh issue list --repo "$GITHUB_REPOSITORY" --label nightly-failure --state open \
+            --json number --jq '.[0].number // empty')"
+          if [ -n "$number" ]; then
+            gh issue comment "$number" --repo "$GITHUB_REPOSITORY" --body "$body"
+          else
+            gh label create nightly-failure --repo "$GITHUB_REPOSITORY" --color B60205 \
+              --description "A nightly check failed" --force
+            gh issue create --repo "$GITHUB_REPOSITORY" --label nightly-failure \
+              --title "Nightly checks are failing" --body "$body"
+          fi

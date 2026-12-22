@@ -125,7 +125,7 @@ You need:
 - **An LLM provider API key**, added after install, so agents can work.
 
 ```sh
-curl -fsSL https://raw.githubusercontent.com/skquad-ai/skquad-platform-operator/main/install.sh | bash
+curl -fsSL https://github.com/skquad-ai/skquad-platform-operator/releases/latest/download/install.sh | bash
 ```
 
 The script installs the operator, the `Squad` and `Agent` CRDs and a platform
@@ -137,7 +137,7 @@ with a Kubernetes token, no identity provider needed. Token mode needs skquad
 With an identity provider:
 
 ```sh
-curl -fsSL https://raw.githubusercontent.com/skquad-ai/skquad-platform-operator/main/install.sh |
+curl -fsSL https://github.com/skquad-ai/skquad-platform-operator/releases/latest/download/install.sh |
   SKQUAD_AUTH_MODE=oidc \
   SKQUAD_OIDC_ISSUER=https://idp.example.com \
   SKQUAD_OIDC_AUDIENCE=skquad \
@@ -146,6 +146,14 @@ curl -fsSL https://raw.githubusercontent.com/skquad-ai/skquad-platform-operator/
 
 `install.sh --help` lists the other options, such as namespace, version,
 registry and profile.
+
+Each release carries its own copy of the script, which installs that release
+of the operator and the `Squad` and `Agent` CRDs it was tested with. To stay
+on one version, name it in the URL:
+
+```sh
+curl -fsSL https://github.com/skquad-ai/skquad-platform-operator/releases/download/v0.3.1/install.sh | bash
+```
 
 ### Cluster network ranges
 
@@ -172,7 +180,7 @@ On a managed cluster, take them from the cluster's network settings. To set
 them at install time, pass them to the script:
 
 ```sh
-curl -fsSL https://raw.githubusercontent.com/skquad-ai/skquad-platform-operator/main/install.sh |
+curl -fsSL https://github.com/skquad-ai/skquad-platform-operator/releases/latest/download/install.sh |
   SKQUAD_CLUSTER_CIDRS=10.244.0.0/16,10.96.0.0/12 bash
 ```
 
@@ -204,7 +212,7 @@ one port-forward is a complete working install -- no ingress needed.
 ### Remove it
 
 ```sh
-curl -fsSL https://raw.githubusercontent.com/skquad-ai/skquad-platform-operator/main/uninstall.sh | bash
+curl -fsSL https://github.com/skquad-ai/skquad-platform-operator/releases/latest/download/uninstall.sh | bash
 ```
 
 This removes agents, squads, every platform, the platform namespace with its

@@ -2,7 +2,7 @@
 #
 # Remove skquad from a Kubernetes cluster.
 #
-#   curl -fsSL https://raw.githubusercontent.com/skquad-ai/skquad-platform-operator/main/uninstall.sh | bash
+#   curl -fsSL https://github.com/skquad-ai/skquad-platform-operator/releases/latest/download/uninstall.sh | bash
 #
 # Deletes agents, squads, every SkquadPlatform, each platform namespace with
 # its database volume, then the operator and the CRDs, in the order the

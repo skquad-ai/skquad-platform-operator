@@ -2,7 +2,7 @@
 #
 # Install the skquad platform on a Kubernetes cluster.
 #
-#   curl -fsSL https://raw.githubusercontent.com/skquad-ai/skquad-platform-operator/main/install.sh | bash
+#   curl -fsSL https://github.com/skquad-ai/skquad-platform-operator/releases/latest/download/install.sh | bash
 #
 # This installs the operator and a SkquadPlatform resource; the operator
 # builds the platform from there. The default is token mode: you sign in to
@@ -23,7 +23,9 @@
 #   SKQUAD_CLUSTER_CIDRS  in-cluster ranges the tool gateway must not
 #                         reach, comma-separated          (default: detected)
 #   SKQUAD_OPERATOR_IMAGE override the operator image
-#   SKQUAD_REF            release tag to install, or 'latest' (default: latest)
+#   SKQUAD_REF            release tag to install, or 'latest'. A script
+#                         downloaded from a release defaults to that release
+#   SKQUAD_CRDS_REF       skquad git ref the Squad and Agent CRDs come from
 #   SKQUAD_MANIFEST       operator manifests to apply, as a path or URL,
 #                         for an air-gapped or pre-release install
 #   SKQUAD_YES            set to 1 to skip confirmation
@@ -33,6 +35,9 @@ set -euo pipefail
 
 REPO_URL="https://github.com/skquad-ai/skquad-platform-operator"
 UPSTREAM_RAW="https://raw.githubusercontent.com/skquad-ai/skquad"
+
+DEFAULT_REF="latest"
+DEFAULT_CRDS_REF="main"
 
 NAMESPACE="${SKQUAD_NAMESPACE:-skquad}"
 VERSION="${SKQUAD_VERSION:-latest}"
@@ -45,7 +50,8 @@ OIDC_AUDIENCE="${SKQUAD_OIDC_AUDIENCE:-}"
 OIDC_ADMIN_GROUPS="${SKQUAD_OIDC_ADMIN_GROUPS:-}"
 OPERATOR_IMAGE="${SKQUAD_OPERATOR_IMAGE:-}"
 CLUSTER_CIDRS="${SKQUAD_CLUSTER_CIDRS:-}"
-REF="${SKQUAD_REF:-latest}"
+REF="${SKQUAD_REF:-$DEFAULT_REF}"
+CRDS_REF="${SKQUAD_CRDS_REF:-$DEFAULT_CRDS_REF}"
 MANIFEST="${SKQUAD_MANIFEST:-}"
 ASSUME_YES="${SKQUAD_YES:-0}"
 TIMEOUT="${SKQUAD_TIMEOUT:-900}"
@@ -165,8 +171,9 @@ if [ -n "$OPERATOR_IMAGE" ]; then
 fi
 
 step "Installing the Squad and Agent CRDs"
+say "  from: ${dim}skquad@${CRDS_REF}${off}"
 for crd in skquad.io_squads.yaml skquad.io_agents.yaml; do
-  kubectl apply --server-side -f "${UPSTREAM_RAW}/main/charts/skquad/crds/${crd}" \
+  kubectl apply --server-side -f "${UPSTREAM_RAW}/${CRDS_REF}/charts/skquad/crds/${crd}" \
     || die "could not install ${crd}"
 done
 

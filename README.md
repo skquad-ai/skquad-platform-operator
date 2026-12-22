@@ -155,10 +155,11 @@ except the cluster's pod and service ranges", taken from
 `spec.components.toolGateway.clusterCIDRs`. The defaults, `10.42.0.0/16` and
 `10.43.0.0/16`, are k3s's.
 
-`install.sh` looks the ranges up and asks you to confirm them: press Enter to
-accept what it found, or type your own. With `SKQUAD_YES=1` it uses what it
-found without asking. If it cannot find them it offers the defaults, and if
-you apply a `SkquadPlatform` yourself you set them by hand. With wrong ranges the tool gateway never becomes ready and
+`install.sh` looks the ranges up and sets them for you. The field on the
+`SkquadPlatform` is where you choose: change it there at any time and the
+operator rewrites the policy. If the script cannot find the ranges it says
+so and leaves the defaults, and if you apply a `SkquadPlatform` yourself you
+set them by hand. With wrong ranges the tool gateway never becomes ready and
 the platform reports `Degraded` with reason `ClusterCIDRsMismatch`.
 
 To find them on kubeadm, kind and minikube:
@@ -168,7 +169,7 @@ kubectl cluster-info dump | grep -E 'cluster-cidr|service-cluster-ip-range'
 ```
 
 On a managed cluster, take them from the cluster's network settings. To set
-them without being asked, pass them to the script:
+them at install time, pass them to the script:
 
 ```sh
 curl -fsSL https://raw.githubusercontent.com/skquad-ai/skquad-platform-operator/main/install.sh |

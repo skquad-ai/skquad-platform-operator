@@ -20,8 +20,9 @@
 #   SKQUAD_OIDC_ISSUER    issuer URL                       (oidc mode)
 #   SKQUAD_OIDC_AUDIENCE  client/audience                  (oidc mode)
 #   SKQUAD_OIDC_ADMIN_GROUPS  comma-separated group claims (oidc mode)
-#   SKQUAD_CLUSTER_CIDRS  pod and service ranges, comma-separated, for the
-#                         tool gateway's egress fence     (default: detected)
+#   SKQUAD_CLUSTER_CIDRS  in-cluster ranges the tool gateway must not
+#                         reach, comma-separated. Detected and offered
+#                         for you to confirm or change when not set
 #   SKQUAD_OPERATOR_IMAGE override the operator image
 #   SKQUAD_REF            release tag to install, or 'latest' (default: latest)
 #   SKQUAD_MANIFEST       operator manifests to apply, as a path or URL,
@@ -246,22 +247,57 @@ detect_cluster_cidrs() {
     [ -z "$pods" ] || missing="service"
     [ -z "$services" ] || missing="pod"
     warn "  Could not find this cluster's ${missing} network range."
-    warn "  The tool gateway's egress fence assumes ${DEFAULT_CLUSTER_CIDRS} (k3s)."
-    warn "  If yours differ, pass --cluster-cidrs <pod-range>,<service-range>."
+    warn "  Check the ranges below and enter yours if they differ."
   fi
+  SUGGESTED_CIDRS="$DEFAULT_CLUSTER_CIDRS"
   [ -n "$pods$services" ] || return 0
   if within_defaults "${pods}${pods:+,}${services}"; then
     return 0
   fi
-  CLUSTER_CIDRS="${pods}${pods:+${services:+,}}${services}"
+  SUGGESTED_CIDRS="${pods}${pods:+${services:+,}}${services}"
+}
+
+valid_cidrs() {
+  local cidr
+  [ -n "$1" ] || return 1
+  for cidr in ${1//,/ }; do
+    [[ "$cidr" =~ ^[0-9]+\.[0-9]+\.[0-9]+\.[0-9]+/[0-9]+$ ]] \
+      || [[ "$cidr" =~ ^[0-9a-fA-F:]+/[0-9]+$ ]] || return 1
+  done
+}
+
+ask_cluster_cidrs() {
+  local reply
+  CLUSTER_CIDRS="$SUGGESTED_CIDRS"
+  [ "$ASSUME_YES" = "1" ] && return 0
+  ( : > /dev/tty ) 2>/dev/null || return 0
+  say "  The tool gateway may reach the internet, but not these in-cluster"
+  say "  ranges. They should cover this cluster's pod and service networks."
+  while true; do
+    printf '  Ranges to block, comma-separated [%s]: ' "$SUGGESTED_CIDRS" > /dev/tty
+    read -r reply < /dev/tty || return 0
+    reply="${reply// /}"
+    [ -n "$reply" ] || return 0
+    if valid_cidrs "$reply"; then
+      CLUSTER_CIDRS="$reply"
+      return 0
+    fi
+    warn "  '${reply}' is not a list of ranges such as 10.244.0.0/16,10.96.0.0/12."
+  done
 }
 
 step "Creating the platform"
 if [ "$PROFILE" = "standard" ]; then
-  if [ -z "$CLUSTER_CIDRS" ]; then
+  if [ -n "$CLUSTER_CIDRS" ]; then
+    CLUSTER_CIDRS="${CLUSTER_CIDRS// /}"
+    valid_cidrs "$CLUSTER_CIDRS" \
+      || die "SKQUAD_CLUSTER_CIDRS must be ranges such as 10.244.0.0/16,10.96.0.0/12, got '$CLUSTER_CIDRS'"
+  else
     detect_cluster_cidrs
+    ask_cluster_cidrs
   fi
-  [ -z "$CLUSTER_CIDRS" ] || say "  cluster ranges: ${dim}${CLUSTER_CIDRS}${off}"
+  say "  cluster ranges: ${dim}${CLUSTER_CIDRS}${off}"
+  [ "$CLUSTER_CIDRS" != "$DEFAULT_CLUSTER_CIDRS" ] || CLUSTER_CIDRS=""
 fi
 kubectl create namespace "$NAMESPACE" --dry-run=client -o yaml | kubectl apply -f - >/dev/null
 

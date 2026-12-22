@@ -1,7 +1,7 @@
 name: Nightly
 
 # The checks that can break while nobody pushes: a vulnerability published
-# today, a change to the chart in the skquad repository, a new Kubernetes or
+# today in the code, its dependencies or the image, a change to the chart in the skquad repository, a new Kubernetes or
 # CNI release. Each of the three single-node flavors installs the real
 # platform with install.sh, then removes it again with uninstall.sh.
 
@@ -22,6 +22,9 @@ jobs:
   security:
     uses: ./.github/workflows/security.yml
 
+  image-scan:
+    uses: ./.github/workflows/image-scan.yml
+
   chart-drift:
     uses: ./.github/workflows/chart-drift.yml
 
@@ -37,7 +40,7 @@ jobs:
   report:
     name: Report failures
     if: always() && (contains(needs.*.result, 'failure') || contains(needs.*.result, 'cancelled'))
-    needs: [security, chart-drift, install]
+    needs: [security, image-scan, chart-drift, install]
     runs-on: ubuntu-latest
     timeout-minutes: 5
     permissions:
@@ -45,6 +48,7 @@ jobs:
     env:
       GH_TOKEN: ${{ github.token }}
       SECURITY: ${{ needs.security.result }}
+      IMAGE_SCAN: ${{ needs.image-scan.result }}
       CHART_DRIFT: ${{ needs.chart-drift.result }}
       INSTALL: ${{ needs.install.result }}
       RUN_URL: ${{ github.server_url }}/${{ github.repository }}/actions/runs/${{ github.run_id }}
@@ -52,8 +56,8 @@ jobs:
       - name: Open or update the failure issue
         run: |
           set -euo pipefail
-          body="$(printf 'Nightly run: %s\n\n- security: %s\n- chart drift: %s\n- cluster installs: %s\n' \
-            "$RUN_URL" "$SECURITY" "$CHART_DRIFT" "$INSTALL")"
+          body="$(printf 'Nightly run: %s\n\n- security: %s\n- image scan: %s\n- chart drift: %s\n- cluster installs: %s\n' \
+            "$RUN_URL" "$SECURITY" "$IMAGE_SCAN" "$CHART_DRIFT" "$INSTALL")"
           number="$(gh issue list --repo "$GITHUB_REPOSITORY" --label nightly-failure --state open \
             --json number --jq '.[0].number // empty')"
           if [ -n "$number" ]; then

@@ -5,24 +5,16 @@ name: Security
 # runners: unlike that repo's SonarQube job, these tools are plain binaries
 # with nothing to reach on the cluster.
 #
-# The daily run is the point of the schedule. A vulnerability published
-# after the last commit affects this code just as much, and nothing would
-# otherwise look again until somebody pushed.
+# Called by ci.yml on every pull request and by nightly.yml every day. The
+# daily run is the point: a vulnerability published after the last commit
+# affects this code just as much, and nothing would otherwise look again
+# until somebody pushed.
 
 on:
-  push:
-  pull_request:
-  schedule:
-    # 04:11 ACDT (17:41 UTC). Odd minute to stay out of the cron herd.
-    - cron: "41 17 * * *"
-  workflow_dispatch:
+  workflow_call:
 
 permissions:
   contents: read
-
-concurrency:
-  group: security-${{ github.ref }}
-  cancel-in-progress: true
 
 jobs:
   sca:

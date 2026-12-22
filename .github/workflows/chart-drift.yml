@@ -1,14 +1,10 @@
 name: Chart drift
 
+# The chart lives in another repository, so it can drift while nothing here
+# changes: nightly.yml runs this every day as well as ci.yml on pull requests.
+
 on:
-  push:
-    branches: [main]
-  pull_request:
-  # The chart lives in another repository, so it can drift while nothing
-  # here changes.
-  schedule:
-    - cron: "17 21 * * 0"
-  workflow_dispatch:
+  workflow_call:
 
 permissions:
   contents: read

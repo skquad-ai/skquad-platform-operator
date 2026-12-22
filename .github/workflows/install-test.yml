@@ -1,0 +1,155 @@
+name: Install test
+
+# Installs the real platform on a single-node cluster with install.sh, checks
+# it reaches Ready with the right fence ranges, then removes it with
+# uninstall.sh and checks nothing is left behind. The operator under test is
+# built from this checkout and handed to the scripts as a local image and a
+# local manifest, so a pull request exercises its own code.
+#
+# kind and minikube run Calico, because the default CNI of neither enforces
+# NetworkPolicy and the tool gateway's fence needs it. k3s ships Flannel with
+# an enforcing policy controller.
+
+on:
+  workflow_call:
+    inputs:
+      flavor:
+        description: k3s, minikube or kind
+        type: string
+        required: true
+
+permissions:
+  contents: read
+
+jobs:
+  install:
+    name: Install on ${{ inputs.flavor }}
+    runs-on: ubuntu-latest
+    timeout-minutes: 45
+    env:
+      OPERATOR_IMAGE: skquad-operator:ci
+    steps:
+      - name: Clone the code
+        uses: actions/checkout@v7
+
+      - name: Setup Go
+        uses: actions/setup-go@v7
+        with:
+          go-version-file: go.mod
+
+      - name: Build the operator image
+        run: docker build -t "$OPERATOR_IMAGE" .
+
+      - name: Build the installer manifest
+        run: make build-installer IMG="$OPERATOR_IMAGE"
+
+      - name: Start kind
+        if: inputs.flavor == 'kind'
+        uses: helm/kind-action@v1.15.2
+        with:
+          cluster_name: skquad
+          config: .github/kind/config.yaml
+          wait: 0s
+
+      - name: Install Calico on kind
+        if: inputs.flavor == 'kind'
+        run: |
+          kubectl apply -f https://raw.githubusercontent.com/projectcalico/calico/v3.33.1/manifests/calico.yaml
+          kubectl -n kube-system rollout status daemonset/calico-node --timeout=300s
+          kubectl wait --for=condition=Ready nodes --all --timeout=300s
+          kind load docker-image "$OPERATOR_IMAGE" --name skquad
+
+      - name: Start minikube
+        if: inputs.flavor == 'minikube'
+        uses: medyagh/setup-minikube@v0.0.21
+        with:
+          driver: docker
+          cni: calico
+          cpus: 4
+          memory: 12g
+          wait: all
+
+      - name: Load the operator image into minikube
+        if: inputs.flavor == 'minikube'
+        run: minikube image load "$OPERATOR_IMAGE"
+
+      - name: Start k3s
+        if: inputs.flavor == 'k3s'
+        run: |
+          curl -sfL https://get.k3s.io | INSTALL_K3S_EXEC="--write-kubeconfig-mode 644" sh -
+          echo "KUBECONFIG=/etc/rancher/k3s/k3s.yaml" >> "$GITHUB_ENV"
+          export KUBECONFIG=/etc/rancher/k3s/k3s.yaml
+          kubectl wait --for=condition=Ready nodes --all --timeout=300s
+          docker save "$OPERATOR_IMAGE" | sudo k3s ctr images import -
+
+      - name: Show the cluster
+        run: |
+          kubectl version
+          kubectl get nodes -o wide
+
+      - name: Install skquad
+        timeout-minutes: 30
+        env:
+          SKQUAD_MANIFEST: dist/install.yaml
+          SKQUAD_OPERATOR_IMAGE: ${{ env.OPERATOR_IMAGE }}
+          SKQUAD_TIMEOUT: "1500"
+        run: bash install.sh --yes
+
+      - name: Check the platform and the fence ranges
+        env:
+          FLAVOR: ${{ inputs.flavor }}
+        run: |
+          set -euo pipefail
+          status="$(kubectl -n skquad get skquadplatform skquad -o jsonpath='{.status.phase} {.status.componentsReady}')"
+          echo "platform: $status"
+          [ "$status" = "Ready 11/11" ]
+          ranges="$(kubectl -n skquad get skquadplatform skquad -o jsonpath='{.spec.components.toolGateway.clusterCIDRs[*]}')"
+          echo "fence ranges: $ranges"
+          case "$FLAVOR" in
+            k3s)      want="10.42.0.0/16 10.43.0.0/16" ;;
+            minikube) want="10.244.0.0/16 10.96.0.0/12" ;;
+            kind)     want="192.168.0.0/16 10.96.0.0/16" ;;
+          esac
+          if [ "$ranges" != "$want" ]; then
+            echo "expected: $want" >&2
+            exit 1
+          fi
+          kubectl -n skquad get pods
+
+      - name: What the cluster looked like
+        if: failure()
+        run: |
+          echo "::group::platform"
+          kubectl -n skquad get skquadplatform skquad -o yaml || true
+          echo "::endgroup::"
+          echo "::group::pods"
+          kubectl get pods -A -o wide || true
+          echo "::endgroup::"
+          echo "::group::events"
+          kubectl get events -A --sort-by=.lastTimestamp | tail -80 || true
+          echo "::endgroup::"
+          echo "::group::operator log"
+          kubectl -n skquad-platform-operator-system logs deploy/skquad-platform-operator-controller-manager --tail=200 || true
+          echo "::endgroup::"
+          for pod in $(kubectl -n skquad get pods --no-headers 2>/dev/null | awk '$2 !~ /^([0-9]+)\/\1$/ {print $1}'); do
+            echo "::group::$pod"
+            kubectl -n skquad describe pod "$pod" | tail -40 || true
+            kubectl -n skquad logs "$pod" --all-containers --tail=40 || true
+            echo "::endgroup::"
+          done
+
+      - name: Uninstall skquad
+        env:
+          SKQUAD_MANIFEST: dist/install.yaml
+        run: bash uninstall.sh --yes
+
+      - name: Check nothing is left behind
+        run: |
+          for _ in $(seq 1 30); do
+            left="$(kubectl get namespaces,crd,clusterroles,clusterrolebindings,pv -o name | grep -i skquad || true)"
+            [ -z "$left" ] && { echo "nothing left"; exit 0; }
+            sleep 10
+          done
+          echo "still present after uninstall:" >&2
+          echo "$left" >&2
+          exit 1

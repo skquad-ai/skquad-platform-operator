@@ -1,0 +1,93 @@
+name: CI
+
+# Everything that must pass before a pull request merges, in one run. The
+# jobs call the reusable workflows beside this file and run in parallel;
+# "CI passed" at the end is the single check to require.
+
+on:
+  pull_request:
+  push:
+    branches: [main]
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+concurrency:
+  group: ci-${{ github.ref }}
+  cancel-in-progress: true
+
+jobs:
+  lint:
+    uses: ./.github/workflows/lint.yml
+
+  test:
+    uses: ./.github/workflows/test.yml
+
+  e2e:
+    uses: ./.github/workflows/test-e2e.yml
+
+  security:
+    uses: ./.github/workflows/security.yml
+
+  chart-drift:
+    uses: ./.github/workflows/chart-drift.yml
+
+  changes:
+    name: Installer files changed
+    runs-on: ubuntu-latest
+    timeout-minutes: 5
+    outputs:
+      install: ${{ steps.diff.outputs.install }}
+    steps:
+      - name: Clone the code
+        uses: actions/checkout@v7
+        with:
+          fetch-depth: 0
+
+      # The cluster install tests take about fifteen minutes each, so a pull
+      # request runs them only when it touches what they exercise. The
+      # nightly run covers everything else.
+      - name: Decide whether the install tests apply
+        id: diff
+        env:
+          EVENT: ${{ github.event_name }}
+          BASE: ${{ github.event.pull_request.base.sha }}
+        run: |
+          set -euo pipefail
+          if [ "$EVENT" != "pull_request" ]; then
+            echo "install=true" >> "$GITHUB_OUTPUT"
+            exit 0
+          fi
+          if git diff --name-only "$BASE"...HEAD | grep -Eq '^(install\.sh|uninstall\.sh|Dockerfile|Makefile|go\.(mod|sum)|api/|cmd/|config/|internal/|hack/|\.github/workflows/)'; then
+            echo "install=true" >> "$GITHUB_OUTPUT"
+          else
+            echo "install=false" >> "$GITHUB_OUTPUT"
+          fi
+
+  install:
+    needs: changes
+    if: needs.changes.outputs.install == 'true'
+    strategy:
+      fail-fast: false
+      matrix:
+        flavor: [kind]
+    uses: ./.github/workflows/install-test.yml
+    with:
+      flavor: ${{ matrix.flavor }}
+
+  passed:
+    name: CI passed
+    if: always()
+    needs: [lint, test, e2e, security, chart-drift, changes, install]
+    runs-on: ubuntu-latest
+    timeout-minutes: 5
+    steps:
+      - name: Fail if any job failed or was cancelled
+        env:
+          RESULTS: ${{ join(needs.*.result, ' ') }}
+        run: |
+          echo "job results: $RESULTS"
+          case " $RESULTS " in
+            *" failure "*|*" cancelled "*) exit 1 ;;
+          esac

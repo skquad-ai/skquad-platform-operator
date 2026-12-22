@@ -314,7 +314,7 @@ YAML
   elif [ "$AUTH_MODE" = "oidc" ]; then
     printf '  oidc:\n    issuer: %s\n    audience: %s\n' "$OIDC_ISSUER" "$OIDC_AUDIENCE"
     printf '    adminGroups:\n'
-    printf '%s' "$OIDC_ADMIN_GROUPS" | tr ',' '\n' | while read -r g; do
+    printf '%s' "$OIDC_ADMIN_GROUPS" | tr ',' '\n' | while read -r g || [ -n "$g" ]; do
       [ -n "$g" ] && printf '      - %s\n' "$g"
     done
   fi
@@ -323,7 +323,7 @@ YAML
     [ "$EMBEDDER" = "off" ] && printf '    embedder:\n      enabled: false\n'
     if [ -n "$CLUSTER_CIDRS" ]; then
       printf '    toolGateway:\n      clusterCIDRs:\n'
-      printf '%s' "$CLUSTER_CIDRS" | tr ',' '\n' | while read -r c; do
+      printf '%s' "$CLUSTER_CIDRS" | tr ',' '\n' | while read -r c || [ -n "$c" ]; do
         [ -n "$c" ] && printf '        - "%s"\n' "$c"
       done
     fi

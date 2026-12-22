@@ -61,7 +61,10 @@ it installs, and reconciles squads and agents.
 
 There are two profiles. `minimal` is the smallest thing that is still a
 platform — the console and agents work, and it needs no NetworkPolicy
-enforcement, so it installs on any CNI, kind and minikube included.
+enforcement, so it installs on any CNI, kind and minikube included. That is
+true of `minimal` only: `standard` needs a CNI that enforces NetworkPolicy
+and the cluster's own network ranges, described under
+[Cluster network ranges](#cluster-network-ranges).
 `standard` is the whole platform: the tool gateway, whose fence canary only
 passes on a CNI that enforces NetworkPolicy, memory search, and the
 quarantined services -- a shared browser and a terminal service, each in a
@@ -143,6 +146,42 @@ curl -fsSL https://raw.githubusercontent.com/skquad-ai/skquad-platform-operator/
 
 `install.sh --help` lists the other options, such as namespace, version,
 registry and profile.
+
+### Cluster network ranges
+
+The tool gateway may reach the internet but nothing inside the cluster.
+NetworkPolicy can only allow, so the operator writes that as "everywhere
+except the cluster's pod and service ranges", taken from
+`spec.components.toolGateway.clusterCIDRs`. The defaults, `10.42.0.0/16` and
+`10.43.0.0/16`, are k3s's.
+
+`install.sh` looks the ranges up and sets them when they differ from the
+defaults. If it cannot find them, or you apply a `SkquadPlatform` yourself,
+set them by hand. With wrong ranges the tool gateway never becomes ready and
+the platform reports `Degraded` with reason `ClusterCIDRsMismatch`.
+
+To find them on kubeadm, kind and minikube:
+
+```sh
+kubectl cluster-info dump | grep -E 'cluster-cidr|service-cluster-ip-range'
+```
+
+On a managed cluster, take them from the cluster's network settings. Then
+pass them to the script, pod range first:
+
+```sh
+curl -fsSL https://raw.githubusercontent.com/skquad-ai/skquad-platform-operator/main/install.sh |
+  SKQUAD_CLUSTER_CIDRS=10.244.0.0/16,10.96.0.0/12 bash
+```
+
+Those are minikube's values. The same setting on the resource:
+
+```yaml
+spec:
+  components:
+    toolGateway:
+      clusterCIDRs: ["10.244.0.0/16", "10.96.0.0/12"]
+```
 
 ### Open the console
 

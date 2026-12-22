@@ -20,6 +20,8 @@
 #   SKQUAD_OIDC_ISSUER    issuer URL                       (oidc mode)
 #   SKQUAD_OIDC_AUDIENCE  client/audience                  (oidc mode)
 #   SKQUAD_OIDC_ADMIN_GROUPS  comma-separated group claims (oidc mode)
+#   SKQUAD_CLUSTER_CIDRS  pod and service ranges, comma-separated, for the
+#                         tool gateway's egress fence     (default: detected)
 #   SKQUAD_OPERATOR_IMAGE override the operator image
 #   SKQUAD_REF            release tag to install, or 'latest' (default: latest)
 #   SKQUAD_MANIFEST       operator manifests to apply, as a path or URL,
@@ -42,6 +44,7 @@ OIDC_ISSUER="${SKQUAD_OIDC_ISSUER:-}"
 OIDC_AUDIENCE="${SKQUAD_OIDC_AUDIENCE:-}"
 OIDC_ADMIN_GROUPS="${SKQUAD_OIDC_ADMIN_GROUPS:-}"
 OPERATOR_IMAGE="${SKQUAD_OPERATOR_IMAGE:-}"
+CLUSTER_CIDRS="${SKQUAD_CLUSTER_CIDRS:-}"
 REF="${SKQUAD_REF:-latest}"
 MANIFEST="${SKQUAD_MANIFEST:-}"
 ASSUME_YES="${SKQUAD_YES:-0}"
@@ -58,6 +61,7 @@ while [ $# -gt 0 ]; do
     --profile)     PROFILE="$2";     shift 2 ;;
     --embedder)    EMBEDDER="$2";    shift 2 ;;
     --auth-mode)   AUTH_MODE="$2";   shift 2 ;;
+    --cluster-cidrs) CLUSTER_CIDRS="$2"; shift 2 ;;
     --ref)         REF="$2";         shift 2 ;;
     --manifest)    MANIFEST="$2";    shift 2 ;;
     --timeout)     TIMEOUT="$2";     shift 2 ;;
@@ -190,7 +194,75 @@ if [ "$EMBEDDER" = "auto" ]; then
   esac
 fi
 
+DEFAULT_CLUSTER_CIDRS="10.42.0.0/16,10.43.0.0/16"
+
+control_plane_flag() {
+  kubectl -n kube-system get pods -l "component=$1" \
+    -o jsonpath='{range .items[0].spec.containers[0].command[*]}{@}{"\n"}{end}' 2>/dev/null \
+    | sed -n "s/^--$2=//p" | head -n1 || true
+}
+
+join_lines() { sort -u | paste -sd, - || true; }
+
+ip4_int() {
+  local IFS=.
+  # shellcheck disable=SC2086
+  set -- $1
+  echo $(( ($1 << 24) + ($2 << 16) + ($3 << 8) + $4 ))
+}
+
+cidr_within() {
+  [[ "$1" =~ ^[0-9]+\.[0-9]+\.[0-9]+\.[0-9]+/[0-9]+$ ]] || return 1
+  local addr="${1%/*}" len="${1#*/}" outer="${2%/*}" outer_len="${2#*/}" mask
+  [ "$len" -ge "$outer_len" ] || return 1
+  mask=$(( outer_len == 0 ? 0 : (0xFFFFFFFF << (32 - outer_len)) & 0xFFFFFFFF ))
+  [ $(( $(ip4_int "$addr") & mask )) -eq $(( $(ip4_int "$outer") & mask )) ]
+}
+
+within_defaults() {
+  local cidr outer found
+  for cidr in ${1//,/ }; do
+    found=0
+    for outer in ${DEFAULT_CLUSTER_CIDRS//,/ }; do
+      cidr_within "$cidr" "$outer" && found=1
+    done
+    [ "$found" = 1 ] || return 1
+  done
+}
+
+detect_cluster_cidrs() {
+  local pods services missing
+  pods="$(control_plane_flag kube-controller-manager cluster-cidr)"
+  if [ -z "$pods" ]; then
+    pods="$(kubectl get nodes \
+      -o jsonpath='{range .items[*]}{range .spec.podCIDRs[*]}{@}{"\n"}{end}{end}' 2>/dev/null | join_lines)"
+  fi
+  services="$(kubectl get servicecidrs.networking.k8s.io \
+    -o jsonpath='{range .items[*]}{range .spec.cidrs[*]}{@}{"\n"}{end}{end}' 2>/dev/null | join_lines)"
+  [ -n "$services" ] || services="$(control_plane_flag kube-apiserver service-cluster-ip-range)"
+
+  if [ -z "$pods" ] || [ -z "$services" ]; then
+    missing="pod and service"
+    [ -z "$pods" ] || missing="service"
+    [ -z "$services" ] || missing="pod"
+    warn "  Could not find this cluster's ${missing} network range."
+    warn "  The tool gateway's egress fence assumes ${DEFAULT_CLUSTER_CIDRS} (k3s)."
+    warn "  If yours differ, pass --cluster-cidrs <pod-range>,<service-range>."
+  fi
+  [ -n "$pods$services" ] || return 0
+  if within_defaults "${pods}${pods:+,}${services}"; then
+    return 0
+  fi
+  CLUSTER_CIDRS="${pods}${pods:+${services:+,}}${services}"
+}
+
 step "Creating the platform"
+if [ "$PROFILE" = "standard" ]; then
+  if [ -z "$CLUSTER_CIDRS" ]; then
+    detect_cluster_cidrs
+  fi
+  [ -z "$CLUSTER_CIDRS" ] || say "  cluster ranges: ${dim}${CLUSTER_CIDRS}${off}"
+fi
 kubectl create namespace "$NAMESPACE" --dry-run=client -o yaml | kubectl apply -f - >/dev/null
 
 {
@@ -219,12 +291,15 @@ YAML
       [ -n "$g" ] && printf '      - %s\n' "$g"
     done
   fi
-  if [ "$EMBEDDER" = "off" ]; then
-    cat <<'YAML'
-  components:
-    embedder:
-      enabled: false
-YAML
+  if [ "$EMBEDDER" = "off" ] || [ -n "$CLUSTER_CIDRS" ]; then
+    printf '  components:\n'
+    [ "$EMBEDDER" = "off" ] && printf '    embedder:\n      enabled: false\n'
+    if [ -n "$CLUSTER_CIDRS" ]; then
+      printf '    toolGateway:\n      clusterCIDRs:\n'
+      printf '%s' "$CLUSTER_CIDRS" | tr ',' '\n' | while read -r c; do
+        [ -n "$c" ] && printf '        - "%s"\n' "$c"
+      done
+    fi
   fi
   cat <<'YAML'
   database:
@@ -239,6 +314,7 @@ say ""
 
 deadline=$(( $(date +%s) + TIMEOUT ))
 last=""
+last_phase=""
 while [ "$(date +%s)" -lt "$deadline" ]; do
   phase="$(kubectl -n "$NAMESPACE" get skquadplatform "$PLATFORM_NAME" \
     -o jsonpath='{.status.phase}' 2>/dev/null || true)"
@@ -249,6 +325,7 @@ while [ "$(date +%s)" -lt "$deadline" ]; do
     printf '  %-14s %s\n' "$phase" "${ready:-}"
     last="$phase|$ready"
   fi
+  [ -z "$phase" ] || last_phase="$phase"
 
   [ "$phase" = "Ready" ] && break
 
@@ -264,15 +341,20 @@ done
 
 if [ "${phase:-}" != "Ready" ]; then
   warn ""
-  warn "  Timed out after ${TIMEOUT}s in phase '${phase:-unknown}'."
-  reason="$(kubectl -n "$NAMESPACE" get skquadplatform "$PLATFORM_NAME" \
-    -o jsonpath='{.status.conditions[?(@.type=="Ready")].reason}' 2>/dev/null || true)"
-  if [ "$reason" = "PhaseFailed" ]; then
-    detail="$(kubectl -n "$NAMESPACE" get skquadplatform "$PLATFORM_NAME" \
-      -o jsonpath='{.status.conditions[?(@.type=="Ready")].message}' 2>/dev/null || true)"
+  warn "  Timed out after ${TIMEOUT}s in phase '${last_phase:-not started}'."
+  detail="$(kubectl -n "$NAMESPACE" get skquadplatform "$PLATFORM_NAME" \
+    -o jsonpath='{.status.conditions[?(@.type=="Ready")].message}' 2>/dev/null || true)"
+  [ -z "$detail" ] || warn "  The operator reported: ${detail}"
+  waiting="$(kubectl -n "$NAMESPACE" get skquadplatform "$PLATFORM_NAME" \
+    -o jsonpath='{range .status.components[*]}{.name}={.ready}{"\n"}{end}' 2>/dev/null \
+    | sed -n '/=true$/!s/=.*$//p' || true)"
+  for component in $waiting; do
     warn ""
-    warn "  The operator reported: ${detail}"
-  fi
+    warn "  ${bold}${component}${off}${yellow} is not ready. Its last log lines:"
+    kubectl -n "$NAMESPACE" logs "deploy/${PLATFORM_NAME}-${component}" --tail=3 2>/dev/null \
+      | sed 's/^/    /' >&2 || true
+  done
+  warn ""
   warn "  The operator keeps trying. To see what it is waiting on:"
   warn "    kubectl -n ${NAMESPACE} get skquadplatform ${PLATFORM_NAME} -o yaml"
   warn "    kubectl -n ${NAMESPACE} get pods"

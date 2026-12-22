@@ -19,6 +19,10 @@ on:
         description: k3s, minikube or kind
         type: string
         required: true
+      arch:
+        description: amd64 or arm64
+        type: string
+        default: amd64
       release:
         description: Install the latest GitHub release instead of building this checkout
         type: boolean
@@ -29,8 +33,8 @@ permissions:
 
 jobs:
   install:
-    name: Install on ${{ inputs.flavor }}
-    runs-on: ubuntu-latest
+    name: Install on ${{ inputs.flavor }}${{ inputs.arch == 'arm64' && ' (arm64)' || '' }}
+    runs-on: ${{ inputs.arch == 'arm64' && 'ubuntu-24.04-arm' || 'ubuntu-latest' }}
     timeout-minutes: 45
     env:
       OPERATOR_IMAGE: skquad-operator:ci

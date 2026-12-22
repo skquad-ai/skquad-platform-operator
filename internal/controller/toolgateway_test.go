@@ -29,6 +29,7 @@ import (
 	metav1 "k8s.io/apimachinery/pkg/apis/meta/v1"
 	"k8s.io/apimachinery/pkg/types"
 	"k8s.io/utils/ptr"
+	"sigs.k8s.io/controller-runtime/pkg/client"
 
 	platformv1alpha1 "github.com/skquad-ai/skquad-platform-operator/api/v1alpha1"
 	"github.com/skquad-ai/skquad-platform-operator/internal/components/toolplane"
@@ -234,6 +235,52 @@ var _ = Describe("Tool plane", func() {
 		})
 	})
 
+	Context("When the canary runs but the gateway stays unready", func() {
+		const name = "tp-fence"
+
+		key := types.NamespacedName{Name: name, Namespace: "default"}
+
+		BeforeEach(func() {
+			Expect(k8sClient.Create(ctx, validPlatform(name))).To(Succeed())
+			_, err := reconcileOnce(ctx, key)
+			Expect(err).NotTo(HaveOccurred())
+			markPostgresReady(ctx, name)
+			_, err = reconcileOnce(ctx, key)
+			Expect(err).NotTo(HaveOccurred())
+			markDeploymentReady(ctx, name+"-api-server")
+			markDeploymentReady(ctx, name+"-llm-gateway")
+			_, err = reconcileOnce(ctx, key)
+			Expect(err).NotTo(HaveOccurred())
+		})
+
+		AfterEach(func() {
+			deletePlatform(ctx, key)
+			for _, n := range []string{name + "-postgres", name + "-llm-gateway", name + "-tool-gateway"} {
+				_ = k8sClient.Delete(ctx, &corev1.Secret{
+					ObjectMeta: metav1.ObjectMeta{Name: n, Namespace: "default"},
+				})
+			}
+		})
+
+		It("says the fence is not enforced when only the gateway is stuck", func() {
+			old := toolplane.CanaryPatience
+			toolplane.CanaryPatience = 0
+			defer func() { toolplane.CanaryPatience = old }()
+
+			markDeploymentReady(ctx, name+"-fence-canary")
+			_, err := reconcileOnce(ctx, key)
+			Expect(err).NotTo(HaveOccurred())
+
+			var p platformv1alpha1.SkquadPlatform
+			Expect(k8sClient.Get(ctx, key, &p)).To(Succeed())
+			degraded := meta.FindStatusCondition(p.Status.Conditions, platformv1alpha1.ConditionDegraded)
+			Expect(degraded).NotTo(BeNil())
+			Expect(degraded.Status).To(Equal(metav1.ConditionTrue))
+			Expect(degraded.Reason).To(Equal("EgressFenceNotEnforced"))
+			Expect(degraded.Message).To(ContainSubstring("clusterCIDRs"))
+		})
+	})
+
 	Context("When the canary cannot pass", func() {
 		const name = "tp-canary"
 
@@ -261,6 +308,49 @@ var _ = Describe("Tool plane", func() {
 			}
 		})
 
+		It("names the range when the canary pod is outside clusterCIDRs", func() {
+			pod := &corev1.Pod{
+				ObjectMeta: metav1.ObjectMeta{
+					Name:      name + "-fence-canary-outside",
+					Namespace: "default",
+					Labels: map[string]string{
+						"app.kubernetes.io/name":      "skquad",
+						"app.kubernetes.io/instance":  name,
+						"app.kubernetes.io/component": "fence-canary",
+					},
+				},
+				Spec: corev1.PodSpec{Containers: []corev1.Container{{Name: "canary", Image: "canary"}}},
+			}
+			Expect(k8sClient.Create(ctx, pod)).To(Succeed())
+			defer func() {
+				_ = k8sClient.Delete(ctx, pod, client.GracePeriodSeconds(0))
+			}()
+			pod.Status.PodIP = "10.244.0.12"
+			pod.Status.PodIPs = []corev1.PodIP{{IP: "10.244.0.12"}}
+			Expect(k8sClient.Status().Update(ctx, pod)).To(Succeed())
+
+			_, err := reconcileOnce(ctx, key)
+			Expect(err).NotTo(HaveOccurred())
+
+			var p platformv1alpha1.SkquadPlatform
+			Expect(k8sClient.Get(ctx, key, &p)).To(Succeed())
+			degraded := meta.FindStatusCondition(p.Status.Conditions, platformv1alpha1.ConditionDegraded)
+			Expect(degraded).NotTo(BeNil())
+			Expect(degraded.Status).To(Equal(metav1.ConditionTrue))
+			Expect(degraded.Reason).To(Equal("ClusterCIDRsMismatch"))
+			Expect(degraded.Message).To(ContainSubstring("10.244.0.12"))
+			Expect(degraded.Message).To(ContainSubstring("clusterCIDRs"))
+
+			p.Spec.Components.ToolGateway.ClusterCIDRs = []string{"10.244.0.0/16", "10.96.0.0/12"}
+			Expect(k8sClient.Update(ctx, &p)).To(Succeed())
+			_, err = reconcileOnce(ctx, key)
+			Expect(err).NotTo(HaveOccurred())
+
+			Expect(k8sClient.Get(ctx, key, &p)).To(Succeed())
+			degraded = meta.FindStatusCondition(p.Status.Conditions, platformv1alpha1.ConditionDegraded)
+			Expect(degraded.Status).To(Equal(metav1.ConditionFalse))
+		})
+
 		It("stays patient while the canary is young", func() {
 			_, err := reconcileOnce(ctx, key)
 			Expect(err).NotTo(HaveOccurred())
@@ -271,6 +361,7 @@ var _ = Describe("Tool plane", func() {
 			degraded := meta.FindStatusCondition(p.Status.Conditions, platformv1alpha1.ConditionDegraded)
 			Expect(degraded).NotTo(BeNil())
 			Expect(degraded.Status).To(Equal(metav1.ConditionFalse))
+			Expect(degraded.Message).To(ContainSubstring("waiting for fence-canary, tool-gateway"))
 		})
 
 		It("names the likely cause once the canary has had its chance", func() {

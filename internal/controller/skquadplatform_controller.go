@@ -20,6 +20,7 @@ import (
 	"context"
 	"errors"
 	"fmt"
+	"strings"
 	"time"
 
 	appsv1 "k8s.io/api/apps/v1"
@@ -292,14 +293,20 @@ func (r *SkquadPlatformReconciler) finish(
 		meta.Reason = "AllComponentsReady"
 		meta.Message = "every component reports ready"
 	}
-	setCondition(&p.Status.Conditions, meta)
-	setCondition(&p.Status.Conditions, metav1.Condition{
+	progress := metav1.Condition{
 		Type:               platformv1alpha1.ConditionDegraded,
 		Status:             metav1.ConditionFalse,
-		Reason:             "Reconciling",
-		Message:            "no blocking condition",
+		Reason:             "AllComponentsReady",
+		Message:            "every component reports ready",
 		ObservedGeneration: p.Generation,
-	})
+	}
+	if !converged {
+		progress.Reason = "WaitingForComponents"
+		progress.Message = "not degraded: " + status.waitingOn()
+		meta.Message += "; " + status.waitingOn()
+	}
+	setCondition(&p.Status.Conditions, meta)
+	setCondition(&p.Status.Conditions, progress)
 
 	if err := r.Status().Update(ctx, p); err != nil {
 		return ctrl.Result{}, err
@@ -367,6 +374,19 @@ func (s *statusBuilder) addAll(statuses []components.Status) {
 	for _, st := range statuses {
 		s.add(st.Name, st.Ready)
 	}
+}
+
+func (s *statusBuilder) waitingOn() string {
+	var names []string
+	for _, c := range s.components {
+		if !c.Ready {
+			names = append(names, c.Name)
+		}
+	}
+	if len(names) == 0 {
+		return "waiting for the next phase to start"
+	}
+	return "waiting for " + strings.Join(names, ", ")
 }
 
 func (s *statusBuilder) summary() string {

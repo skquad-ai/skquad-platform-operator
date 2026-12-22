@@ -30,6 +30,9 @@ jobs:
   security:
     uses: ./.github/workflows/security.yml
 
+  image-scan:
+    uses: ./.github/workflows/image-scan.yml
+
   chart-drift:
     uses: ./.github/workflows/chart-drift.yml
 
@@ -49,7 +52,7 @@ jobs:
   passed:
     name: CI passed
     if: always()
-    needs: [lint, test, e2e, security, chart-drift, install]
+    needs: [lint, test, e2e, security, image-scan, chart-drift, install]
     runs-on: ubuntu-latest
     timeout-minutes: 5
     steps:

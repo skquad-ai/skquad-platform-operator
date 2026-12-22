@@ -1,0 +1,47 @@
+name: Image scan
+
+# Scans the operator image built from this checkout for known vulnerabilities
+# in its base image and in the Go modules compiled into the binary. govulncheck
+# looks at the source; this looks at what actually ships. Called by ci.yml on
+# every pull request and by nightly.yml every day, since a CVE published after
+# the last build affects the image just the same.
+
+on:
+  workflow_call:
+
+permissions:
+  contents: read
+
+jobs:
+  grype:
+    name: Image (Grype)
+    runs-on: ubuntu-latest
+    timeout-minutes: 20
+    env:
+      GRYPE_VERSION: "0.124.0"
+      GRYPE_SHA256: eac3d7bfde660dcf286c32da3e470e1dd957fe5fe31bf4b32967587b35fb28fe
+    steps:
+      - name: Clone the code
+        uses: actions/checkout@v7
+
+      - name: Build the operator image
+        run: docker build -t skquad-operator:scan .
+
+      # The binary at a pinned version and checksum, not a marketplace action:
+      # an action's tag can be moved, a checked binary cannot. The vulnerability
+      # database it reads is fetched fresh on every run.
+      - name: Install Grype
+        run: |
+          set -euo pipefail
+          curl -fsSL -o grype.tar.gz \
+            "https://github.com/anchore/grype/releases/download/v${GRYPE_VERSION}/grype_${GRYPE_VERSION}_linux_amd64.tar.gz"
+          echo "${GRYPE_SHA256}  grype.tar.gz" | sha256sum -c -
+          tar -xzf grype.tar.gz grype
+          sudo install -m 0755 grype /usr/local/bin/grype
+          grype version
+
+      # HIGH and above, and only where a fixed version exists: a finding with
+      # no fix cannot be acted on, and failing on it trains people to ignore
+      # the result.
+      - name: Scan the image
+        run: grype docker:skquad-operator:scan --fail-on high --only-fixed

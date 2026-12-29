@@ -8,8 +8,10 @@ name: Nightly
 #
 # It runs at midnight in Adelaide. GitHub cron is UTC only and Adelaide moves
 # between UTC+10:30 and UTC+9:30, so it is scheduled at both 13:30 and 14:30
-# UTC and the gate job lets through only the one that falls in the midnight
-# hour there.
+# UTC and the gate job lets through only the one that matches Adelaide's
+# offset right now: 13:30 in summer, 14:30 in winter. GitHub often starts a
+# scheduled run hours late, so the gate goes by which schedule fired and
+# never by the clock.
 
 on:
   schedule:
@@ -26,20 +28,25 @@ concurrency:
 
 jobs:
   gate:
-    name: Midnight in Adelaide
+    name: Right schedule for Adelaide
     runs-on: ubuntu-latest
     timeout-minutes: 5
     outputs:
       run: ${{ steps.hour.outputs.run }}
     steps:
-      - name: Check the hour in Adelaide
+      - name: Check which schedule fired
         id: hour
         env:
           EVENT: ${{ github.event_name }}
+          SCHEDULE: ${{ github.event.schedule }}
         run: |
-          hour="$(TZ=Australia/Adelaide date +%H)"
-          echo "Adelaide hour: $hour"
-          if [ "$EVENT" != "schedule" ] || [ "$hour" = "00" ]; then
+          offset="$(TZ=Australia/Adelaide date +%z)"
+          case "$offset" in
+            +1030) want="30 13 * * *" ;;
+            *)     want="30 14 * * *" ;;
+          esac
+          echo "Adelaide offset: $offset; schedule fired: ${SCHEDULE:-none}; wanted: $want"
+          if [ "$EVENT" != "schedule" ] || [ "$SCHEDULE" = "$want" ]; then
             echo "run=true" >> "$GITHUB_OUTPUT"
           else
             echo "run=false" >> "$GITHUB_OUTPUT"
@@ -74,7 +81,7 @@ jobs:
 
   report:
     name: Report failures
-    if: always() && (contains(needs.*.result, 'failure') || contains(needs.*.result, 'cancelled'))
+    if: always() && github.ref == 'refs/heads/main' && (contains(needs.*.result, 'failure') || contains(needs.*.result, 'cancelled'))
     needs: [gate, security, image-scan, chart-drift, install]
     runs-on: ubuntu-latest
     timeout-minutes: 5

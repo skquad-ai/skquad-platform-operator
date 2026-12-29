@@ -1212,8 +1212,8 @@ spec:
                       enabled:
                         description: |-
                           Enabled overrides the profile. nil follows it. The gateway and its
-                          fence canary come and go together, and they need a CNI that enforces
-                          NetworkPolicy.
+                          fence canary come and go together, except that the canary is left out
+                          when the platform runs without NetworkPolicy (see spec.networkPolicy).
                         type: boolean
                       fenceCanary:
                         description: FenceCanary sizes the probe target that proves

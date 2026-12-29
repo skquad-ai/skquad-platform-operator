@@ -8,9 +8,8 @@ name: Install test
 # nothing is built: the scripts are downloaded from the latest GitHub release,
 # exactly as a user's one-line install would.
 #
-# kind and minikube run Calico, because the default CNI of neither enforces
-# NetworkPolicy and the tool gateway's fence needs it. k3s ships Flannel with
-# an enforcing policy controller.
+# kind and minikube run Calico, a CNI that production clusters use. k3s ships
+# Flannel with an enforcing policy controller. All three must end up isolated.
 
 on:
   workflow_call:

@@ -21,8 +21,8 @@ type ToolGatewaySpec struct {
 	ComponentSpec `json:",inline"`
 
 	// Enabled overrides the profile. nil follows it. The gateway and its
-	// fence canary come and go together, and they need a CNI that enforces
-	// NetworkPolicy.
+	// fence canary come and go together, except that the canary is left out
+	// when the platform runs without NetworkPolicy (see spec.networkPolicy).
 	// +optional
 	Enabled *bool `json:"enabled,omitempty"`
 

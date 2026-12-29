@@ -61,6 +61,10 @@ const (
 // a NetworkPolicy forbids. False means skquad runs without network isolation.
 const ConditionNetworkPolicyEnforced = "NetworkPolicyEnforced"
 
+// ConditionToolGatewayLeftOut marks a minimal platform from before the tool
+// gateway joined that profile. It keeps running without one.
+const ConditionToolGatewayLeftOut = "ToolGatewayLeftOut"
+
 type BundledDatabaseSpec struct {
 	// +kubebuilder:default="10Gi"
 	// +optional
@@ -226,11 +230,12 @@ type SkquadPlatformSpec struct {
 	Profile Profile `json:"profile,omitempty"`
 
 	// NetworkPolicy decides what happens on a cluster whose network plugin
-	// does not enforce NetworkPolicy. Auto asks the tool gateway, and runs
-	// without policies or isolation when they have no effect. Required always
-	// creates them, and the tool gateway stays unready until they work.
-	// Disabled never creates them.
-	// +kubebuilder:default=Auto
+	// does not enforce NetworkPolicy. Required waits: the tool gateway stays
+	// unready until the policies work. Auto keeps the policies but stops
+	// waiting for them once the tool gateway has shown for several minutes
+	// that they have no effect, so skquad runs without isolation. Disabled
+	// never creates them.
+	// +kubebuilder:default=Required
 	// +optional
 	NetworkPolicy NetworkPolicyMode `json:"networkPolicy,omitempty"`
 

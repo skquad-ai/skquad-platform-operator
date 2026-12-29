@@ -200,7 +200,7 @@ func (r reconciler) ensureToolGatewayService(
 func (r reconciler) ensureToolGatewayPolicies(
 	ctx context.Context, p *platformv1alpha1.SkquadPlatform,
 ) error {
-	if !platform.NetworkIsolated(p) {
+	if !platform.NetworkPoliciesCreated(p) {
 		gw := platform.ToolGatewayName(p)
 		return components.DeletePolicies(ctx, r.Runtime, p.Namespace, gw+"-ingress", gw+"-egress")
 	}

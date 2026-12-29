@@ -22,6 +22,10 @@
 #   SKQUAD_OIDC_ADMIN_GROUPS  comma-separated group claims (oidc mode)
 #   SKQUAD_CLUSTER_CIDRS  in-cluster ranges the tool gateway must not
 #                         reach, comma-separated          (default: detected)
+#   SKQUAD_NETWORK_POLICY Required | Auto | Disabled. Auto runs without
+#                         network isolation if the cluster cannot enforce it,
+#                         with a warning. Use Required in production
+#                         (default: Auto, or what the platform already has)
 #   SKQUAD_OPERATOR_IMAGE override the operator image
 #   SKQUAD_REF            release tag to install, or 'latest'. A script
 #                         downloaded from a release defaults to that release
@@ -50,6 +54,7 @@ OIDC_AUDIENCE="${SKQUAD_OIDC_AUDIENCE:-}"
 OIDC_ADMIN_GROUPS="${SKQUAD_OIDC_ADMIN_GROUPS:-}"
 OPERATOR_IMAGE="${SKQUAD_OPERATOR_IMAGE:-}"
 CLUSTER_CIDRS="${SKQUAD_CLUSTER_CIDRS:-}"
+NETWORK_POLICY="${SKQUAD_NETWORK_POLICY:-}"
 REF="${SKQUAD_REF:-$DEFAULT_REF}"
 CRDS_REF="${SKQUAD_CRDS_REF:-$DEFAULT_CRDS_REF}"
 MANIFEST="${SKQUAD_MANIFEST:-}"
@@ -68,6 +73,7 @@ while [ $# -gt 0 ]; do
     --embedder)    EMBEDDER="$2";    shift 2 ;;
     --auth-mode)   AUTH_MODE="$2";   shift 2 ;;
     --cluster-cidrs) CLUSTER_CIDRS="$2"; shift 2 ;;
+    --network-policy) NETWORK_POLICY="$2"; shift 2 ;;
     --ref)         REF="$2";         shift 2 ;;
     --manifest)    MANIFEST="$2";    shift 2 ;;
     --timeout)     TIMEOUT="$2";     shift 2 ;;
@@ -114,6 +120,11 @@ esac
 case "$PROFILE" in
   minimal|standard) ;;
   *) die "SKQUAD_PROFILE must be 'minimal' or 'standard', got '$PROFILE'" ;;
+esac
+
+case "$NETWORK_POLICY" in
+  ""|Required|Auto|Disabled) ;;
+  *) die "SKQUAD_NETWORK_POLICY must be 'Required', 'Auto' or 'Disabled', got '$NETWORK_POLICY'" ;;
 esac
 
 if [ "$AUTH_MODE" = "token" ]; then
@@ -302,6 +313,17 @@ say "    ${bold}${CLUSTER_CIDRS}${off} ${dim}(${cidrs_source})${off}"
 say "${dim}  Change them later in spec.components.toolGateway.clusterCIDRs.${off}"
 [ "$CLUSTER_CIDRS" != "$DEFAULT_CLUSTER_CIDRS" ] || CLUSTER_CIDRS=""
 
+if [ -z "$NETWORK_POLICY" ]; then
+  if kubectl -n "$NAMESPACE" get skquadplatform "$PLATFORM_NAME" >/dev/null 2>&1; then
+    NETWORK_POLICY="$(kubectl -n "$NAMESPACE" get skquadplatform "$PLATFORM_NAME" \
+      -o jsonpath='{.spec.networkPolicy}' 2>/dev/null || true)"
+    NETWORK_POLICY="${NETWORK_POLICY:-Required}"
+  else
+    NETWORK_POLICY=Auto
+  fi
+fi
+say "  Network isolation: ${bold}${NETWORK_POLICY}${off} ${dim}(spec.networkPolicy; use Required in production)${off}"
+
 kubectl create namespace "$NAMESPACE" --dry-run=client -o yaml | kubectl apply -f - >/dev/null
 
 {
@@ -315,6 +337,7 @@ spec:
   version: ${VERSION}
   profile: ${PROFILE}
   authMode: ${AUTH_MODE}
+  networkPolicy: ${NETWORK_POLICY}
 YAML
   [ -n "$REGISTRY" ] && printf '  registry: %s\n' "$REGISTRY"
   if [ "$AUTH_MODE" = "dev" ]; then

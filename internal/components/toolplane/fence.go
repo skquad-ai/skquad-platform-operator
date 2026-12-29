@@ -27,6 +27,8 @@ import (
 	"time"
 
 	corev1 "k8s.io/api/core/v1"
+	networkingv1 "k8s.io/api/networking/v1"
+	"k8s.io/apimachinery/pkg/types"
 	"sigs.k8s.io/controller-runtime/pkg/client"
 
 	platformv1alpha1 "github.com/skquad-ai/skquad-platform-operator/api/v1alpha1"
@@ -38,11 +40,8 @@ type Verdict int
 const (
 	Unproven Verdict = iota
 	Enforced
-	NotEnforced
+	NotBlocked
 )
-
-// FencePatience is how long a CNI gets to apply the gateway's policy.
-const FencePatience = time.Minute
 
 type fenceState struct {
 	Applied  bool   `json:"applied"`
@@ -50,25 +49,34 @@ type fenceState struct {
 	Note     string `json:"note"`
 }
 
-func (f fenceState) verdict(running time.Duration) Verdict {
+func (f fenceState) verdict() Verdict {
 	switch {
 	case f.Verifier != "probe":
 		return Unproven
 	case f.Applied:
 		return Enforced
-	case strings.Contains(f.Note, "REACHABLE") && running > FencePatience:
-		return NotEnforced
 	}
-	return Unproven
+	for target := range strings.SplitSeq(f.Note, "; ") {
+		if !strings.Contains(target, ": REACHABLE:") {
+			return Unproven
+		}
+	}
+	return NotBlocked
 }
 
-// FenceVerdict asks the running tool gateway whether its egress policy blocks
-// traffic. Ranges that miss the canary look the same as no enforcement, so
-// they prove nothing.
+// FenceVerdict asks the running tool gateway what its latest probe saw.
+// NotBlocked is one moment only, so the caller decides how often it must hold.
+// Ranges that miss the canary look the same as no enforcement, so they prove
+// nothing, and neither does a missing policy.
 func (c ToolPlane) FenceVerdict(ctx context.Context, p *platformv1alpha1.SkquadPlatform) (Verdict, error) {
 	ips, err := c.canaryIPs(ctx, p)
 	if err != nil || len(ips) == 0 || len(OutsideCIDRs(platform.ClusterCIDRs(p), ips)) > 0 {
 		return Unproven, err
+	}
+	var egress networkingv1.NetworkPolicy
+	key := types.NamespacedName{Name: platform.ToolGatewayName(p) + "-egress", Namespace: p.Namespace}
+	if err := c.Get(ctx, key, &egress); err != nil {
+		return Unproven, client.IgnoreNotFound(err)
 	}
 	var pods corev1.PodList
 	if err := c.List(ctx, &pods, client.InNamespace(p.Namespace),
@@ -76,30 +84,18 @@ func (c ToolPlane) FenceVerdict(ctx context.Context, p *platformv1alpha1.SkquadP
 		return Unproven, err
 	}
 	for _, pod := range pods.Items {
-		since, ok := runningSince(&pod)
-		if !ok {
+		if !pod.DeletionTimestamp.IsZero() || pod.Status.PodIP == "" {
 			continue
 		}
 		state, err := fetchFence(ctx, "http://"+net.JoinHostPort(pod.Status.PodIP, strconv.Itoa(platform.ToolGatewayPort)))
 		if err != nil {
 			continue
 		}
-		if v := state.verdict(time.Since(since)); v != Unproven {
+		if v := state.verdict(); v != Unproven {
 			return v, nil
 		}
 	}
 	return Unproven, nil
-}
-
-func runningSince(pod *corev1.Pod) (time.Time, bool) {
-	if !pod.DeletionTimestamp.IsZero() || pod.Status.PodIP == "" || len(pod.Status.ContainerStatuses) == 0 {
-		return time.Time{}, false
-	}
-	running := pod.Status.ContainerStatuses[0].State.Running
-	if running == nil {
-		return time.Time{}, false
-	}
-	return running.StartedAt.Time, true
 }
 
 func fetchFence(ctx context.Context, base string) (fenceState, error) {

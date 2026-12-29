@@ -56,7 +56,7 @@ it installs, and reconciles squads and agents.
 | **Phase** | A step of the install, applied only when its dependencies are ready. |
 | **Auth mode** | How people sign in: `token` (default, a Kubernetes token), `oidc` (an identity provider) or `dev` (no login). |
 | **Profile** | The component set: `minimal` or `standard`. |
-| **Network isolation** | Whether NetworkPolicy fences agents and tools: `spec.networkPolicy` is `Auto` (default), `Required` or `Disabled`. |
+| **Network isolation** | Whether NetworkPolicy fences agents and tools: `spec.networkPolicy` is `Required` (default), `Auto` or `Disabled`. |
 | **Component override** | `spec.components.<name>.enabled` turns one component on or off, whatever the profile says. |
 
 ## Profiles
@@ -166,15 +166,32 @@ tests that all the time, and the operator asks it for the answer.
 
 | Value | On a cluster that does not enforce NetworkPolicy |
 | --- | --- |
-| `Auto` (default) | Removes the policies and runs **without isolation**, with a warning |
-| `Required` | Keeps the policies; the platform does not become ready |
-| `Disabled` | Never creates policies, on any cluster |
+| `Required` (default) | The platform waits, and does not become ready until the policies work |
+| `Auto` (what `install.sh` sets) | Runs **without isolation**, with a warning |
+| `Disabled` | Never creates the policies, on any cluster |
 
 Without isolation the platform still installs, but agents, tools, the browser
-and the terminal can reach each other and the rest of the cluster, so use it
-for development only. The operator then also switches off the two upstream
-checks that wait for enforcement, the tool gateway's fence probe and the
-agents' `netpol-guard`, because neither could ever pass.
+and the terminal can reach each other, the database and the rest of the
+cluster, so use it for development only. For production, install with
+`--network-policy Required`, or set it on the resource:
+
+```yaml
+spec:
+  networkPolicy: Required
+```
+
+`Auto` decides carefully, because it gives up a safeguard. The gateway must
+get through to a pod that its policy forbids every time it is asked, for three
+minutes. Once the gateway has shown that the policies work, `Auto` never gives
+them up, and a platform that an older operator made ready with a tool gateway
+counts as proven. When it does decide the policies have no effect:
+
+- The policies stay in place.
+- It switches off the two upstream checks that wait for enforcement, the tool
+  gateway's fence probe and the agents' `netpol-guard`, because neither could
+  ever pass.
+- It does not ask again. After you install a plugin that enforces
+  NetworkPolicy, set `Required` to turn the checks back on.
 
 To see which one you have:
 
@@ -182,24 +199,14 @@ To see which one you have:
 kubectl -n skquad get skquadplatform skquad
 ```
 
-`ISOLATED` is `True` when the policies work and `False` when skquad runs
-without them. It is empty until the tool gateway has answered, and `Unknown`
-with `Required`, where a ready platform is the proof. The
+`ISOLATED` is `True` when the policies work, `False` when skquad runs without
+isolation, and `Unknown` until the tool gateway has shown either. The
 `NetworkPolicyEnforced` condition says why. When it is `False` the operator
 also writes a warning event and a log line.
 
-In production, set it to `Required`:
-
-```yaml
-spec:
-  networkPolicy: Required
-```
-
-`Auto` keeps the first answer it gets, so a later network fault never drops
-the policies. It also means that after you install a plugin that enforces
-NetworkPolicy, you set `Required` to turn isolation on. With the tool gateway
-switched off there is nothing to ask, so `Auto` keeps the policies, and on a
-cluster that does not enforce them agents do not start: use `Disabled` there.
+Only the tool gateway can tell. If you switch it off, `ISOLATED` stays
+`Unknown`, and on a cluster that does not enforce NetworkPolicy agents do not
+start: use `Disabled` there.
 
 ### Cluster network ranges
 
@@ -261,12 +268,13 @@ Back up the database first, because skquad's migrations only go forward. Then
 run the install script again with the options you installed with: what you
 leave out goes back to its default. It keeps the cluster network ranges.
 
-Coming from v0.3.1 or earlier:
+The script also keeps `spec.networkPolicy`. Coming from v0.3.1 or earlier,
+nothing changes for an existing platform:
 
-- `minimal` now includes the tool gateway. To stay without it, set
-  `spec.components.toolGateway.enabled: false`.
-- `spec.networkPolicy` is new and defaults to `Auto`. Set `Required` to keep
-  the old behaviour, where the platform waits until NetworkPolicy works.
+- It gets `spec.networkPolicy: Required`, which is how it already behaved.
+- A `minimal` platform stays without the tool gateway that new ones get. To
+  add it, set `spec.components.toolGateway.enabled: true`, and the
+  [cluster network ranges](#cluster-network-ranges) unless the cluster is k3s.
 
 ### Remove it
 
@@ -351,7 +359,8 @@ kubectl apply -f https://github.com/skquad-ai/skquad-platform-operator/releases/
 
 You then apply the `Squad` and `Agent` CRDs and a `SkquadPlatform` yourself.
 Set its [cluster network ranges](#cluster-network-ranges) unless the cluster is
-k3s, and check `ISOLATED` afterwards: there is no script to print the warning.
+k3s. It waits for a cluster that enforces NetworkPolicy unless you set
+[`spec.networkPolicy`](#network-isolation) to `Auto`.
 
 ## Development
 
@@ -364,6 +373,7 @@ make run                   # run the operator against your kubeconfig's cluster
 make docker-build IMG=<registry>/skquad-platform-operator:tag
 make deploy IMG=<registry>/skquad-platform-operator:tag
 make test-e2e              # needs Kind
+test/agent/run.py isolated # has an agent answer a message on an installed platform
 ```
 
 CI also checks that the operator and the upstream chart set the same

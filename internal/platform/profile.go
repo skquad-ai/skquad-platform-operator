@@ -17,6 +17,8 @@ limitations under the License.
 package platform
 
 import (
+	"k8s.io/apimachinery/pkg/api/meta"
+
 	platformv1alpha1 "github.com/skquad-ai/skquad-platform-operator/api/v1alpha1"
 )
 
@@ -43,7 +45,9 @@ func WebConsoleEnabled(p *platformv1alpha1.SkquadPlatform) bool {
 }
 
 func ToolPlaneEnabled(p *platformv1alpha1.SkquadPlatform) bool {
-	return override(p.Spec.Components.ToolGateway.Enabled, true)
+	leftOut := !AtLeastStandard(p) &&
+		meta.IsStatusConditionTrue(p.Status.Conditions, platformv1alpha1.ConditionToolGatewayLeftOut)
+	return override(p.Spec.Components.ToolGateway.Enabled, !leftOut)
 }
 
 func EmbedderEnabled(p *platformv1alpha1.SkquadPlatform) bool {

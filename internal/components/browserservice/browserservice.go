@@ -122,7 +122,7 @@ func (r reconciler) ensureBrowserPolicies(
 ) error {
 	ns := platform.BrowserNamespaceName(p)
 
-	if !platform.NetworkIsolated(p) {
+	if !platform.NetworkPoliciesCreated(p) {
 		return components.DeletePolicies(ctx, r.Runtime, ns,
 			platform.BrowserServiceName(p)+"-default-deny",
 			platform.BrowserServiceName(p)+"-ingress",

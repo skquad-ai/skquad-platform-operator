@@ -21,6 +21,7 @@ import (
 	"errors"
 	"fmt"
 	"strings"
+	"sync"
 	"time"
 
 	appsv1 "k8s.io/api/apps/v1"
@@ -62,6 +63,10 @@ type SkquadPlatformReconciler struct {
 
 	// FenceVerdict replaces the question to the live tool gateway in tests.
 	FenceVerdict func(context.Context, *platformv1alpha1.SkquadPlatform) (toolplane.Verdict, error)
+	Now          func() time.Time
+
+	unblockedMu   sync.Mutex
+	unblockedRuns map[types.UID]unblocked
 }
 
 // +kubebuilder:rbac:groups=platform.skquad.ai,resources=skquadplatforms,verbs=get;list;watch;create;update;patch;delete
@@ -179,6 +184,10 @@ func (r *SkquadPlatformReconciler) reconcilePhases(ctx context.Context, req ctrl
 		if err := r.Update(ctx, &plat); err != nil {
 			return ctrl.Result{}, err
 		}
+	}
+
+	if err := r.keepWithoutToolGateway(ctx, &plat); err != nil {
+		return ctrl.Result{}, err
 	}
 
 	status := &statusBuilder{}

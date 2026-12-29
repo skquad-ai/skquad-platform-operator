@@ -21,26 +21,30 @@ import (
 	"net/http"
 	"net/http/httptest"
 	"testing"
-	"time"
 )
 
 func TestFenceVerdict(t *testing.T) {
-	const reachable = "canary c:80: REACHABLE: egress fence is not enforced (blocked streak 0/3)"
+	const (
+		reach80  = "canary c:80: REACHABLE: egress fence is not enforced (blocked streak 0/3)"
+		reach443 = "canary c:443: REACHABLE: egress fence is not enforced (blocked streak 0/3)"
+		block443 = "canary c:443: blocked (timeout) (blocked streak 1/3)"
+	)
 	cases := []struct {
-		name    string
-		state   fenceState
-		running time.Duration
-		want    Verdict
+		name  string
+		state fenceState
+		want  Verdict
 	}{
-		{"blocked", fenceState{Applied: true, Verifier: "probe"}, time.Second, Enforced},
-		{"reachable while the CNI may still be applying it", fenceState{Verifier: "probe", Note: reachable}, FencePatience, Unproven},
-		{"still reachable", fenceState{Verifier: "probe", Note: reachable}, FencePatience + time.Second, NotEnforced},
-		{"no conclusive probe", fenceState{Verifier: "probe", Note: "canary c:80: inconclusive (dns)"}, time.Hour, Unproven},
-		{"static proves nothing", fenceState{Applied: true, Verifier: "static"}, time.Hour, Unproven},
+		{"blocked", fenceState{Applied: true, Verifier: "probe"}, Enforced},
+		{"every target reachable", fenceState{Verifier: "probe", Note: reach80 + "; " + reach443}, NotBlocked},
+		{"one target reachable", fenceState{Verifier: "probe", Note: reach80 + "; " + block443}, Unproven},
+		{"the word alone", fenceState{Verifier: "probe", Note: "canary REACHABLE.example:80: inconclusive (dns)"}, Unproven},
+		{"no conclusive probe", fenceState{Verifier: "probe", Note: "canary c:80: inconclusive (dns)"}, Unproven},
+		{"no note", fenceState{Verifier: "probe"}, Unproven},
+		{"static proves nothing", fenceState{Applied: true, Verifier: "static"}, Unproven},
 	}
 	for _, tc := range cases {
 		t.Run(tc.name, func(t *testing.T) {
-			if got := tc.state.verdict(tc.running); got != tc.want {
+			if got := tc.state.verdict(); got != tc.want {
 				t.Fatalf("got %v, want %v", got, tc.want)
 			}
 		})

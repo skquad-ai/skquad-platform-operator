@@ -103,7 +103,7 @@ func (r reconciler) canaryStuck(
 		"NetworkPolicy provably blocks traffic, so either its pods are not running, or the CNI "+
 		"does not enforce NetworkPolicy. Without "+
 		"enforcement the tool gateway stays unready: install an enforcing CNI, or set "+
-		"spec.networkPolicy to Auto or Disabled to run without isolation.", waited)
+		"spec.networkPolicy to Auto to run without isolation, for development only.", waited)
 }
 
 func (r reconciler) canaryIPs(ctx context.Context, p *platformv1alpha1.SkquadPlatform) ([]string, error) {
@@ -189,6 +189,7 @@ func (r reconciler) gatewayStuck(
 	return fmt.Sprintf("the tool gateway has not become ready in %s although the fence canary is "+
 		"running. The gateway is ready only once it cannot reach the canary, so either the CNI "+
 		"does not enforce NetworkPolicy, or spec.components.toolGateway.clusterCIDRs %v do not "+
-		"cover this cluster's pod and service networks. See: kubectl -n %s logs deploy/%s",
+		"cover this cluster's pod and service networks. See: kubectl -n %s logs deploy/%s. To run "+
+		"without isolation, for development only, set spec.networkPolicy to Auto.",
 		waited, platform.ClusterCIDRs(p), p.Namespace, platform.ToolGatewayName(p))
 }

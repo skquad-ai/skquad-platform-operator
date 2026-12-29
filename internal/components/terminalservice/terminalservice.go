@@ -134,7 +134,7 @@ func (r reconciler) ensureTerminalPolicies(
 	ns := platform.TerminalNamespaceName(p)
 	name := platform.TerminalServiceName(p)
 
-	if !platform.NetworkIsolated(p) {
+	if !platform.NetworkPoliciesCreated(p) {
 		return components.DeletePolicies(ctx, r.Runtime, ns,
 			name+"-default-deny", name+"-ingress", name+"-egress", platform.StepCAName(p)+"-island")
 	}

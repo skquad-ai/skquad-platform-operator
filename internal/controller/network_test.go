@@ -18,6 +18,7 @@ package controller
 
 import (
 	"context"
+	"time"
 
 	. "github.com/onsi/ginkgo/v2"
 	. "github.com/onsi/gomega"
@@ -28,6 +29,7 @@ import (
 	metav1 "k8s.io/apimachinery/pkg/apis/meta/v1"
 	"k8s.io/apimachinery/pkg/types"
 	"k8s.io/client-go/tools/events"
+	"k8s.io/utils/ptr"
 	"sigs.k8s.io/controller-runtime/pkg/client"
 	"sigs.k8s.io/controller-runtime/pkg/reconcile"
 
@@ -43,14 +45,23 @@ var _ = Describe("Network isolation", func() {
 
 	var recorder *events.FakeRecorder
 	verdict := toolplane.Enforced
+	var now time.Time
+	var r *SkquadPlatformReconciler
 	reconcileIt := func() {
-		r := &SkquadPlatformReconciler{
-			Client: k8sClient, Scheme: k8sClient.Scheme(), Recorder: recorder, FenceVerdict: func(context.Context, *platformv1alpha1.SkquadPlatform) (toolplane.Verdict, error) {
-				return verdict, nil
-			},
-		}
 		_, err := r.Reconcile(ctx, reconcile.Request{NamespacedName: key})
 		Expect(err).NotTo(HaveOccurred())
+	}
+	reconcileFor := func(d time.Duration) {
+		for end := now.Add(d); now.Before(end); {
+			now = now.Add(10 * time.Second)
+			reconcileIt()
+		}
+	}
+	setMode := func(mode platformv1alpha1.NetworkPolicyMode) {
+		var p platformv1alpha1.SkquadPlatform
+		Expect(k8sClient.Get(ctx, key, &p)).To(Succeed())
+		p.Spec.NetworkPolicy = mode
+		Expect(k8sClient.Update(ctx, &p)).To(Succeed())
 	}
 	toToolPlane := func() {
 		reconcileIt()
@@ -93,15 +104,45 @@ var _ = Describe("Network isolation", func() {
 	BeforeEach(func() {
 		recorder = events.NewFakeRecorder(10)
 		verdict = toolplane.Enforced
+		now = time.Now()
+		r = &SkquadPlatformReconciler{
+			Client: k8sClient, Scheme: k8sClient.Scheme(), Recorder: recorder, Now: func() time.Time { return now },
+			FenceVerdict: func(context.Context, *platformv1alpha1.SkquadPlatform) (toolplane.Verdict, error) {
+				return verdict, nil
+			},
+		}
 	})
 	AfterEach(func() { deletePlatform(ctx, key) })
 
-	It("keeps the policies while the gateway has no answer yet", func() {
+	pastReports := func(names ...string) {
+		p := get()
+		p.Status.Conditions = nil
+		p.Status.Phase = platformv1alpha1.PhaseReady
+		p.Status.Components = nil
+		for _, n := range names {
+			p.Status.Components = append(p.Status.Components, platformv1alpha1.ComponentState{Name: n, Ready: true})
+		}
+		Expect(k8sClient.Status().Update(ctx, p)).To(Succeed())
+	}
+
+	It("requires isolation by default", func() {
 		create("")
+		Expect(get().Spec.NetworkPolicy).To(Equal(platformv1alpha1.NetworkPolicyRequired))
+		verdict = toolplane.NotBlocked
+		toToolPlane()
+		reconcileFor(10 * time.Minute)
+		Expect(enforced().Status).To(Equal(metav1.ConditionUnknown))
+		Expect(enforced().Message).To(ContainSubstring("set spec.networkPolicy to Auto"))
+		Expect(verifier()).To(Equal("probe"))
+		Expect(policies()).NotTo(BeEmpty())
+	})
+
+	It("keeps waiting while the gateway has no answer yet", func() {
+		create(platformv1alpha1.NetworkPolicyAuto)
 		verdict = toolplane.Unproven
 		toToolPlane()
-		Expect(enforced()).To(BeNil())
-		Expect(policies()).NotTo(BeEmpty())
+		reconcileFor(10 * time.Minute)
+		Expect(enforced().Status).To(Equal(metav1.ConditionUnknown))
 		Expect(verifier()).To(Equal("probe"))
 	})
 
@@ -109,30 +150,32 @@ var _ = Describe("Network isolation", func() {
 		create(platformv1alpha1.NetworkPolicyDisabled)
 		toToolPlane()
 		Expect(verifier()).To(Equal("static"))
+		Expect(policies()).To(BeEmpty())
 
 		verdict = toolplane.Unproven
-		p := get()
-		p.Spec.NetworkPolicy = platformv1alpha1.NetworkPolicyAuto
-		Expect(k8sClient.Update(ctx, p)).To(Succeed())
+		setMode(platformv1alpha1.NetworkPolicyAuto)
 		reconcileIt()
-		Expect(enforced()).To(BeNil())
+		Expect(enforced().Status).To(Equal(metav1.ConditionUnknown))
 		Expect(verifier()).To(Equal("probe"))
 		Expect(policies()).NotTo(BeEmpty())
 	})
 
-	It("installs without policies and warns when they have no effect", func() {
-		create("")
-		verdict = toolplane.Unproven
+	It("stops waiting, warns and keeps the policies when they have no effect", func() {
+		create(platformv1alpha1.NetworkPolicyAuto)
+		verdict = toolplane.NotBlocked
 		toToolPlane()
-		Expect(policies()).NotTo(BeEmpty())
-		verdict = toolplane.NotEnforced
-		reconcileIt()
+		before := policies()
+		reconcileFor(2 * time.Minute)
+		Expect(enforced().Status).To(Equal(metav1.ConditionUnknown))
+		Expect(verifier()).To(Equal("probe"))
 
-		Expect(policies()).To(BeEmpty())
+		reconcileFor(2 * time.Minute)
+		Expect(enforced().Status).To(Equal(metav1.ConditionFalse))
 		Expect(verifier()).To(Equal("static"))
+		Expect(policies()).To(ContainElements(name+"-tool-gateway-egress", name+"-tool-gateway-ingress"))
+		Expect(before).To(ContainElements(name+"-tool-gateway-egress", name+"-tool-gateway-ingress"))
 		err := k8sClient.Get(ctx, named(name+"-fence-canary"), &appsv1.Deployment{})
 		Expect(errors.IsNotFound(err)).To(BeTrue())
-		Expect(enforced().Status).To(Equal(metav1.ConditionFalse))
 		Expect(recorder.Events).To(Receive(ContainSubstring("NoNetworkIsolation")))
 
 		markDeploymentReady(ctx, name+"-tool-gateway")
@@ -150,32 +193,78 @@ var _ = Describe("Network isolation", func() {
 		Expect(get().Status.Phase).To(Equal(platformv1alpha1.PhaseReady))
 	})
 
-	It("never drops the policies once the check has passed", func() {
-		create("")
+	It("starts counting again after any other answer", func() {
+		create(platformv1alpha1.NetworkPolicyAuto)
+		verdict = toolplane.NotBlocked
 		toToolPlane()
-		Expect(policies()).NotTo(BeEmpty())
-
-		verdict = toolplane.NotEnforced
-		p := get()
-		p.Spec.Version = "0.2.756"
-		Expect(k8sClient.Update(ctx, p)).To(Succeed())
-		reconcileIt()
-		Expect(enforced().Status).To(Equal(metav1.ConditionTrue))
-		Expect(policies()).NotTo(BeEmpty())
+		reconcileFor(2 * time.Minute)
+		verdict = toolplane.Unproven
+		reconcileFor(10 * time.Second)
+		verdict = toolplane.NotBlocked
+		reconcileFor(2 * time.Minute)
+		Expect(enforced().Status).To(Equal(metav1.ConditionUnknown))
 	})
 
-	It("creates the policies again when Required replaces a failed check", func() {
-		create("")
-		verdict = toolplane.NotEnforced
+	It("does not count answers from long ago", func() {
+		create(platformv1alpha1.NetworkPolicyAuto)
+		verdict = toolplane.NotBlocked
 		toToolPlane()
-		Expect(policies()).To(BeEmpty())
+		reconcileFor(2 * time.Minute)
+		now = now.Add(time.Hour)
+		reconcileIt()
+		Expect(enforced().Status).To(Equal(metav1.ConditionUnknown))
+	})
+
+	It("never gives up isolation once the check has passed", func() {
+		create("")
+		toToolPlane()
+		Expect(enforced().Status).To(Equal(metav1.ConditionTrue))
+
+		verdict = toolplane.NotBlocked
+		setMode(platformv1alpha1.NetworkPolicyAuto)
+		reconcileFor(10 * time.Minute)
+		Expect(enforced().Status).To(Equal(metav1.ConditionTrue))
+		Expect(verifier()).To(Equal("probe"))
+	})
+
+	It("trusts the fence an older operator already required", func() {
+		create(platformv1alpha1.NetworkPolicyAuto)
+		toToolPlane()
+		pastReports("postgres", "fence-canary", "tool-gateway", "operator")
+		verdict = toolplane.NotBlocked
+		reconcileFor(10 * time.Minute)
+		Expect(enforced().Status).To(Equal(metav1.ConditionTrue))
+		Expect(verifier()).To(Equal("probe"))
+	})
+
+	It("leaves an older minimal platform without a tool gateway", func() {
+		create("")
+		pastReports("postgres", "web", "operator")
+		toToolPlane()
+		Expect(meta.IsStatusConditionTrue(get().Status.Conditions, platformv1alpha1.ConditionToolGatewayLeftOut)).To(BeTrue())
+		err := k8sClient.Get(ctx, named(name+"-tool-gateway"), &appsv1.Deployment{})
+		Expect(errors.IsNotFound(err)).To(BeTrue())
 
 		p := get()
-		p.Spec.NetworkPolicy = platformv1alpha1.NetworkPolicyRequired
+		p.Spec.Components.ToolGateway.Enabled = ptr.To(true)
 		Expect(k8sClient.Update(ctx, p)).To(Succeed())
 		reconcileIt()
-		Expect(policies()).NotTo(BeEmpty())
+		markDeploymentReady(ctx, name+"-api-server")
+		reconcileIt()
 		Expect(verifier()).To(Equal("probe"))
+	})
+
+	It("waits again when Required replaces a failed check", func() {
+		create(platformv1alpha1.NetworkPolicyAuto)
+		verdict = toolplane.NotBlocked
+		toToolPlane()
+		reconcileFor(4 * time.Minute)
+		Expect(verifier()).To(Equal("static"))
+
+		setMode(platformv1alpha1.NetworkPolicyRequired)
+		reconcileIt()
+		Expect(verifier()).To(Equal("probe"))
+		Expect(enforced().Status).To(Equal(metav1.ConditionUnknown))
 	})
 
 	It("removes the policies when Disabled", func() {
@@ -183,9 +272,7 @@ var _ = Describe("Network isolation", func() {
 		toToolPlane()
 		Expect(policies()).NotTo(BeEmpty())
 
-		p := get()
-		p.Spec.NetworkPolicy = platformv1alpha1.NetworkPolicyDisabled
-		Expect(k8sClient.Update(ctx, p)).To(Succeed())
+		setMode(platformv1alpha1.NetworkPolicyDisabled)
 		reconcileIt()
 		Expect(policies()).To(BeEmpty())
 		Expect(enforced().Reason).To(Equal(reasonDisabled))

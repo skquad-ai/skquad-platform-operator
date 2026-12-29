@@ -1629,13 +1629,14 @@ spec:
                 - acknowledgeInsecure
                 type: object
               networkPolicy:
-                default: Auto
+                default: Required
                 description: |-
                   NetworkPolicy decides what happens on a cluster whose network plugin
-                  does not enforce NetworkPolicy. Auto asks the tool gateway, and runs
-                  without policies or isolation when they have no effect. Required always
-                  creates them, and the tool gateway stays unready until they work.
-                  Disabled never creates them.
+                  does not enforce NetworkPolicy. Required waits: the tool gateway stays
+                  unready until the policies work. Auto keeps the policies but stops
+                  waiting for them once the tool gateway has shown for several minutes
+                  that they have no effect, so skquad runs without isolation. Disabled
+                  never creates them.
                 enum:
                 - Auto
                 - Required

@@ -44,7 +44,7 @@ jobs:
     strategy:
       fail-fast: false
       matrix:
-        flavor: [k3s, minikube, kind]
+        flavor: [k3s, k3s-unenforced, minikube, kind]
     uses: ./.github/workflows/install-test.yml
     with:
       flavor: ${{ matrix.flavor }}

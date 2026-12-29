@@ -24,20 +24,24 @@ import (
 
 func NetworkPolicyModeOf(p *platformv1alpha1.SkquadPlatform) platformv1alpha1.NetworkPolicyMode {
 	if p.Spec.NetworkPolicy == "" {
-		return platformv1alpha1.NetworkPolicyAuto
+		return platformv1alpha1.NetworkPolicyRequired
 	}
 	return p.Spec.NetworkPolicy
 }
 
-// NetworkIsolated says whether to create NetworkPolicies and hold workloads
-// until they work. Auto gives that up only once the check has failed.
+func NetworkPoliciesCreated(p *platformv1alpha1.SkquadPlatform) bool {
+	return NetworkPolicyModeOf(p) != platformv1alpha1.NetworkPolicyDisabled
+}
+
+// NetworkIsolated says whether workloads wait until NetworkPolicies work.
+// Auto gives that up only once the check has failed.
 func NetworkIsolated(p *platformv1alpha1.SkquadPlatform) bool {
 	switch NetworkPolicyModeOf(p) {
 	case platformv1alpha1.NetworkPolicyDisabled:
 		return false
-	case platformv1alpha1.NetworkPolicyRequired:
-		return true
-	default:
+	case platformv1alpha1.NetworkPolicyAuto:
 		return !meta.IsStatusConditionFalse(p.Status.Conditions, platformv1alpha1.ConditionNetworkPolicyEnforced)
+	default:
+		return true
 	}
 }

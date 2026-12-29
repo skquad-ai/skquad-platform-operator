@@ -99,8 +99,8 @@ func (r reconciler) canaryStuck(
 	return fmt.Sprintf("the fence canary has not passed in %s. It passes only once the egress "+
 		"NetworkPolicy provably blocks traffic, so either its pods are not running, or the CNI "+
 		"does not enforce NetworkPolicy — kind's and minikube's defaults do not. Without "+
-		"enforcement the tool gateway stays unready: install an enforcing CNI, or use the "+
-		"minimal profile, which has no tool plane.", waited)
+		"enforcement the tool gateway stays unready: install an enforcing CNI, or set "+
+		"spec.components.toolGateway.enabled to false.", waited)
 }
 
 func (r reconciler) canaryOutsideClusterCIDRs(

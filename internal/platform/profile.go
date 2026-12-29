@@ -43,7 +43,7 @@ func WebConsoleEnabled(p *platformv1alpha1.SkquadPlatform) bool {
 }
 
 func ToolPlaneEnabled(p *platformv1alpha1.SkquadPlatform) bool {
-	return override(p.Spec.Components.ToolGateway.Enabled, AtLeastStandard(p))
+	return override(p.Spec.Components.ToolGateway.Enabled, true)
 }
 
 func EmbedderEnabled(p *platformv1alpha1.SkquadPlatform) bool {

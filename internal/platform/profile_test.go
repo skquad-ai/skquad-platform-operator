@@ -32,10 +32,10 @@ var _ = Describe("Profiles", func() {
 		return p
 	}
 
-	It("keeps the console but no tool plane at minimal, so any CNI will do", func() {
+	It("keeps the console and tool plane at minimal and nothing else", func() {
 		p := withProfile(platformv1alpha1.ProfileMinimal)
 		Expect(platform.WebConsoleEnabled(p)).To(BeTrue())
-		Expect(platform.ToolPlaneEnabled(p)).To(BeFalse())
+		Expect(platform.ToolPlaneEnabled(p)).To(BeTrue())
 		Expect(platform.EmbedderEnabled(p)).To(BeFalse())
 		Expect(platform.BrowserServiceEnabled(p)).To(BeFalse())
 		Expect(platform.TerminalServiceEnabled(p)).To(BeFalse())
@@ -102,9 +102,13 @@ var _ = Describe("Profiles", func() {
 		Expect(platform.WebConsoleEnabled(off)).To(BeTrue())
 
 		on := withProfile(platformv1alpha1.ProfileMinimal)
-		on.Spec.Components.ToolGateway.Enabled = ptr.To(true)
-		Expect(platform.ToolPlaneEnabled(on)).To(BeTrue())
+		on.Spec.Components.BrowserService.Enabled = ptr.To(true)
+		Expect(platform.BrowserServiceEnabled(on)).To(BeTrue())
 		Expect(platform.EmbedderEnabled(on)).To(BeFalse())
+
+		noTools := withProfile(platformv1alpha1.ProfileMinimal)
+		noTools.Spec.Components.ToolGateway.Enabled = ptr.To(false)
+		Expect(platform.ToolPlaneEnabled(noTools)).To(BeFalse())
 
 		noUI := withProfile(platformv1alpha1.ProfileMinimal)
 		noUI.Spec.Components.WebConsole.Enabled = ptr.To(false)

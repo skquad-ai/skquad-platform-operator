@@ -59,17 +59,17 @@ it installs, and reconciles squads and agents.
 
 ## Profiles
 
-There are two profiles. `minimal` is the smallest thing that is still a
-platform — the console and agents work, and it needs no NetworkPolicy
-enforcement, so it installs on any CNI, kind and minikube included. That is
-true of `minimal` only: `standard` needs a CNI that enforces NetworkPolicy
-and the cluster's own network ranges, described under
-[Cluster network ranges](#cluster-network-ranges).
-`standard` is the whole platform: the tool gateway, whose fence canary only
-passes on a CNI that enforces NetworkPolicy, memory search, and the
-quarantined services -- a shared browser and a terminal service, each in a
-namespace of its own that default-deny policies seal off, with an HTTP proxy
-as the browser's only way out.
+There are two profiles. `minimal` is the smallest platform: the console, agents
+and the tool gateway that gives them tools. `standard` is the whole platform,
+adding memory search and the quarantined services -- a shared browser and a
+terminal service, each in a namespace of its own that default-deny policies
+seal off, with an HTTP proxy as the browser's only way out.
+
+Both need a CNI that enforces NetworkPolicy, because the tool gateway's fence
+canary passes on nothing else, and the cluster's own network ranges, described
+under [Cluster network ranges](#cluster-network-ranges). Recent kind and
+minikube enforce it with their default CNIs. On a CNI that does not, set
+`spec.components.toolGateway.enabled: false` to run without agent tools.
 
 | Component | What it does | `minimal` | `standard` (default) |
 | --- | --- | :---: | :---: |
@@ -77,7 +77,7 @@ as the browser's only way out.
 | API server | The control plane | ✓ | ✓ |
 | LiteLLM gateway | One door to every LLM provider | ✓ | ✓ |
 | Web console | The UI | ✓ | ✓ |
-| Tool gateway | MCP tools for agents | | ✓ |
+| Tool gateway | MCP tools for agents | ✓ | ✓ |
 | Embedder | Vector embeddings for memory search (amd64 only) | | ✓ |
 | Browser service | Shared headless browser, quarantined, egress via proxy only | | ✓ |
 | Terminal service | SSH sessions via short-lived step-ca certificates, quarantined | | ✓ |

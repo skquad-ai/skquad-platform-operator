@@ -118,7 +118,8 @@ empty reaches nothing.
 You need:
 
 - **Kubernetes** and **kubectl** with permission to create CRDs and cluster
-  roles. The network plugin should enforce NetworkPolicy.
+  roles. The network plugin should enforce NetworkPolicy; `install.sh` tests
+  that with two short-lived pods and warns when it does not.
 - **A default StorageClass** for PostgreSQL and the agent workspaces.
 - **amd64 nodes** for the embedder, which upstream publishes for amd64 only.
   `install.sh` turns it off when it finds none.

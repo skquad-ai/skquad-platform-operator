@@ -132,6 +132,13 @@ func (r reconciler) ensureHTTPProxyPolicies(
 ) error {
 	ns := platform.EgressNamespaceName(p)
 
+	if !platform.NetworkIsolated(p) {
+		return components.DeletePolicies(ctx, r.Runtime, ns,
+			platform.HTTPProxyName(p)+"-default-deny",
+			platform.HTTPProxyName(p)+"-ingress",
+			platform.HTTPProxyName(p)+"-egress")
+	}
+
 	deny := &networkingv1.NetworkPolicy{
 		ObjectMeta: metav1.ObjectMeta{Name: platform.HTTPProxyName(p) + "-default-deny", Namespace: ns},
 	}

@@ -24,6 +24,7 @@ import (
 
 	appsv1 "k8s.io/api/apps/v1"
 	corev1 "k8s.io/api/core/v1"
+	networkingv1 "k8s.io/api/networking/v1"
 	apierrors "k8s.io/apimachinery/pkg/api/errors"
 	metav1 "k8s.io/apimachinery/pkg/apis/meta/v1"
 	"k8s.io/apimachinery/pkg/types"
@@ -108,6 +109,16 @@ func DeleteOwned(
 		obj.SetNamespace(p.Namespace)
 		if err := client.IgnoreNotFound(rt.Delete(ctx, obj)); err != nil {
 			return fmt.Errorf("removing %s: %w", name, err)
+		}
+	}
+	return nil
+}
+
+func DeletePolicies(ctx context.Context, rt Runtime, namespace string, names ...string) error {
+	for _, name := range names {
+		policy := &networkingv1.NetworkPolicy{ObjectMeta: metav1.ObjectMeta{Name: name, Namespace: namespace}}
+		if err := client.IgnoreNotFound(rt.Delete(ctx, policy)); err != nil {
+			return fmt.Errorf("removing NetworkPolicy %s: %w", name, err)
 		}
 	}
 	return nil

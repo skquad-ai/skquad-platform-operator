@@ -23,7 +23,6 @@
 #   SKQUAD_CLUSTER_CIDRS  in-cluster ranges the tool gateway must not
 #                         reach, comma-separated          (default: detected)
 #   SKQUAD_OPERATOR_IMAGE override the operator image
-#   SKQUAD_NETCHECK_IMAGE image for the NetworkPolicy check (default: busybox:1.36)
 #   SKQUAD_REF            release tag to install, or 'latest'. A script
 #                         downloaded from a release defaults to that release
 #   SKQUAD_CRDS_REF       skquad git ref the Squad and Agent CRDs come from
@@ -59,7 +58,6 @@ TIMEOUT="${SKQUAD_TIMEOUT:-900}"
 
 OPERATOR_NAMESPACE="skquad-platform-operator-system"
 PLATFORM_NAME="skquad"
-NETCHECK_IMAGE="${SKQUAD_NETCHECK_IMAGE:-busybox:1.36}"
 
 while [ $# -gt 0 ]; do
   case "$1" in
@@ -151,79 +149,11 @@ fi
 confirm "Install skquad into context '${CONTEXT}', namespace '${NAMESPACE}'?" \
   "no terminal to confirm on; set SKQUAD_YES=1 if you are sure about context '${CONTEXT}'"
 
-netcheck_probe() {
-  kubectl -n "$1" exec client -- sh -c \
-    'wget -q -T 3 -O - "$1" >/dev/null 2>&1 && echo OPEN || echo SHUT' probe "$2" 2>/dev/null || true
-}
-
-netcheck_run() {
-  local ns="$1" ip url _
-  for _ in 1 2 3 4 5 6 7 8 9 10; do
-    kubectl -n "$ns" get serviceaccount default >/dev/null 2>&1 && break
-    sleep 1
-  done
-  kubectl -n "$ns" run server --image="$NETCHECK_IMAGE" --restart=Never -- \
-    sh -c 'echo ok > index.html && httpd -f -p 8080' >/dev/null 2>&1 || return 2
-  kubectl -n "$ns" run client --image="$NETCHECK_IMAGE" --restart=Never -- \
-    sleep 600 >/dev/null 2>&1 || return 2
-  kubectl -n "$ns" wait --for=condition=Ready pod/server pod/client --timeout=90s >/dev/null 2>&1 || return 2
-  ip="$(kubectl -n "$ns" get pod server -o jsonpath='{.status.podIP}' 2>/dev/null)"
-  case "$ip" in
-    "")  return 2 ;;
-    *:*) url="http://[${ip}]:8080/index.html" ;;
-    *)   url="http://${ip}:8080/index.html" ;;
-  esac
-
-  for _ in 1 2 3 4 5; do
-    [ "$(netcheck_probe "$ns" "$url")" = "OPEN" ] && break
-    sleep 2
-  done
-  [ "$(netcheck_probe "$ns" "$url")" = "OPEN" ] || return 2
-
-  kubectl -n "$ns" apply -f - >/dev/null 2>&1 <<'YAML' || return 2
-apiVersion: networking.k8s.io/v1
-kind: NetworkPolicy
-metadata:
-  name: deny-egress
-spec:
-  podSelector:
-    matchLabels:
-      run: client
-  policyTypes: [Egress]
-YAML
-  for _ in 1 2 3 4 5 6 7 8 9 10; do
-    case "$(netcheck_probe "$ns" "$url")" in
-      SHUT) return 0 ;;
-      OPEN) sleep 2 ;;
-      *) return 2 ;;
-    esac
-  done
-  return 1
-}
-
-check_network_policy() {
-  local ns="skquad-netcheck-$$" result=0
-  kubectl create namespace "$ns" >/dev/null 2>&1 || return 2
-  trap 'kubectl delete namespace '"$ns"' --wait=false >/dev/null 2>&1 || true' EXIT
-  netcheck_run "$ns" || result=$?
-  kubectl delete namespace "$ns" --wait=false >/dev/null 2>&1 || true
-  trap - EXIT
-  return "$result"
-}
-
-step "Checking that the cluster enforces NetworkPolicy"
-netcheck=0
-check_network_policy || netcheck=$?
-case "$netcheck" in
-  0) say "  it does" ;;
-  1)
-    warn "  This cluster's network plugin does not enforce NetworkPolicy. The tool"
-    warn "  gateway will not become ready, and the platform will report Degraded."
-    warn "  Use a plugin that does, such as Calico or Cilium, or turn the gateway off:"
-    warn "  set spec.components.toolGateway.enabled to false on the platform."
-    ;;
-  *) warn "  Could not check it (is ${NETCHECK_IMAGE} pullable?). Carrying on." ;;
-esac
+if ! kubectl get nodes -o jsonpath='{range .items[*]}{range .status.conditions[?(@.type=="Ready")]}{.status}{"\n"}{end}{end}' 2>/dev/null \
+  | grep -q True; then
+  warn "  No node is Ready, so nothing can start yet. A new cluster often lacks a"
+  warn "  network plugin (CNI): install one, such as Calico or Cilium. Carrying on."
+fi
 
 step "Installing the operator"
 if [ -z "$MANIFEST" ]; then
@@ -468,6 +398,16 @@ if [ "${phase:-}" != "Ready" ]; then
   warn "    kubectl -n ${NAMESPACE} get skquadplatform ${PLATFORM_NAME} -o yaml"
   warn "    kubectl -n ${NAMESPACE} get pods"
   exit 1
+fi
+
+isolated="$(kubectl -n "$NAMESPACE" get skquadplatform "$PLATFORM_NAME" \
+  -o jsonpath='{.status.conditions[?(@.type=="NetworkPolicyEnforced")].status}' 2>/dev/null || true)"
+if [ "$isolated" = "False" ]; then
+  detail="$(kubectl -n "$NAMESPACE" get skquadplatform "$PLATFORM_NAME" \
+    -o jsonpath='{.status.conditions[?(@.type=="NetworkPolicyEnforced")].message}' 2>/dev/null || true)"
+  warn ""
+  warn "  ${bold}WARNING: no network isolation.${off}${yellow}"
+  printf '%s\n' "$detail" | fold -s -w 74 | while IFS= read -r line; do warn "  $line"; done
 fi
 
 step "skquad is ready"

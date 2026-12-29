@@ -48,6 +48,19 @@ const (
 	ProfileStandard Profile = "standard"
 )
 
+// +kubebuilder:validation:Enum=Auto;Required;Disabled
+type NetworkPolicyMode string
+
+const (
+	NetworkPolicyAuto     NetworkPolicyMode = "Auto"
+	NetworkPolicyRequired NetworkPolicyMode = "Required"
+	NetworkPolicyDisabled NetworkPolicyMode = "Disabled"
+)
+
+// ConditionNetworkPolicyEnforced says whether the cluster blocks the traffic
+// a NetworkPolicy forbids. False means skquad runs without network isolation.
+const ConditionNetworkPolicyEnforced = "NetworkPolicyEnforced"
+
 type BundledDatabaseSpec struct {
 	// +kubebuilder:default="10Gi"
 	// +optional
@@ -212,6 +225,15 @@ type SkquadPlatformSpec struct {
 	// +optional
 	Profile Profile `json:"profile,omitempty"`
 
+	// NetworkPolicy decides what happens on a cluster whose network plugin
+	// does not enforce NetworkPolicy. Auto asks the tool gateway, and runs
+	// without policies or isolation when they have no effect. Required always
+	// creates them, and the tool gateway stays unready until they work.
+	// Disabled never creates them.
+	// +kubebuilder:default=Auto
+	// +optional
+	NetworkPolicy NetworkPolicyMode `json:"networkPolicy,omitempty"`
+
 	// +optional
 	Components ComponentsSpec `json:"components,omitempty"`
 }
@@ -258,6 +280,7 @@ type SkquadPlatformStatus struct {
 // +kubebuilder:printcolumn:name="Profile",type=string,JSONPath=`.spec.profile`
 // +kubebuilder:printcolumn:name="Phase",type=string,JSONPath=`.status.phase`
 // +kubebuilder:printcolumn:name="Ready",type=string,JSONPath=`.status.componentsReady`
+// +kubebuilder:printcolumn:name="Isolated",type=string,JSONPath=`.status.conditions[?(@.type=="NetworkPolicyEnforced")].status`
 // +kubebuilder:printcolumn:name="Age",type=date,JSONPath=`.metadata.creationTimestamp`
 
 type SkquadPlatform struct {

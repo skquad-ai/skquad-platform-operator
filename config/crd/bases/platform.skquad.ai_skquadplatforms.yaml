@@ -32,6 +32,9 @@ spec:
     - jsonPath: .status.componentsReady
       name: Ready
       type: string
+    - jsonPath: .status.conditions[?(@.type=="NetworkPolicyEnforced")].status
+      name: Isolated
+      type: string
     - jsonPath: .metadata.creationTimestamp
       name: Age
       type: date
@@ -1625,6 +1628,19 @@ spec:
                 required:
                 - acknowledgeInsecure
                 type: object
+              networkPolicy:
+                default: Auto
+                description: |-
+                  NetworkPolicy decides what happens on a cluster whose network plugin
+                  does not enforce NetworkPolicy. Auto asks the tool gateway, and runs
+                  without policies or isolation when they have no effect. Required always
+                  creates them, and the tool gateway stays unready until they work.
+                  Disabled never creates them.
+                enum:
+                - Auto
+                - Required
+                - Disabled
+                type: string
               oidc:
                 properties:
                   adminGroups:

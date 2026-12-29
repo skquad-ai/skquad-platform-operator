@@ -131,11 +131,15 @@ jobs:
       - name: Check the platform and the fence ranges
         env:
           FLAVOR: ${{ inputs.flavor }}
+          RELEASE: ${{ inputs.release }}
         run: |
           set -euo pipefail
           status="$(kubectl -n skquad get skquadplatform skquad -o jsonpath='{.status.phase} {.status.componentsReady}')"
           echo "platform: $status"
           [ "$status" = "Ready 11/11" ]
+          isolated="$(kubectl -n skquad get skquadplatform skquad -o jsonpath='{.status.conditions[?(@.type=="NetworkPolicyEnforced")].status}')"
+          echo "isolated: $isolated"
+          [ "$isolated" = "True" ] || [ "$RELEASE" = "true" ]
           ranges="$(kubectl -n skquad get skquadplatform skquad -o jsonpath='{.spec.components.toolGateway.clusterCIDRs[*]}')"
           echo "fence ranges: $ranges"
           case "$FLAVOR" in

@@ -203,8 +203,9 @@ func main() {
 	}
 
 	if err := (&controller.SkquadPlatformReconciler{
-		Client: mgr.GetClient(),
-		Scheme: mgr.GetScheme(),
+		Client:   mgr.GetClient(),
+		Scheme:   mgr.GetScheme(),
+		Recorder: mgr.GetEventRecorder("skquad-platform-operator"),
 	}).SetupWithManager(mgr); err != nil {
 		setupLog.Error(err, "unable to create controller", "controller", "SkquadPlatform")
 		os.Exit(1)

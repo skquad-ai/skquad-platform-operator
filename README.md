@@ -65,11 +65,9 @@ adding memory search and the quarantined services -- a shared browser and a
 terminal service, each in a namespace of its own that default-deny policies
 seal off, with an HTTP proxy as the browser's only way out.
 
-Both need a CNI that enforces NetworkPolicy, because the tool gateway's fence
-canary passes on nothing else, and the cluster's own network ranges, described
-under [Cluster network ranges](#cluster-network-ranges). Recent kind and
-minikube enforce it with their default CNIs. On a CNI that does not, set
-`spec.components.toolGateway.enabled: false` to run without agent tools.
+Both work best on a CNI that enforces NetworkPolicy, such as Calico or Cilium;
+k3s and recent kind and minikube do too. See
+[Network isolation](#network-isolation) for what happens on one that does not.
 
 | Component | What it does | `minimal` | `standard` (default) |
 | --- | --- | :---: | :---: |
@@ -118,8 +116,8 @@ empty reaches nothing.
 You need:
 
 - **Kubernetes** and **kubectl** with permission to create CRDs and cluster
-  roles. The network plugin should enforce NetworkPolicy; `install.sh` tests
-  that with two short-lived pods and warns when it does not.
+  roles. The network plugin should enforce
+  [NetworkPolicy](#network-isolation).
 - **A default StorageClass** for PostgreSQL and the agent workspaces.
 - **amd64 nodes** for the embedder, which upstream publishes for amd64 only.
   `install.sh` turns it off when it finds none.
@@ -155,6 +153,29 @@ on one version, name it in the URL:
 ```sh
 curl -fsSL https://github.com/skquad-ai/skquad-platform-operator/releases/download/v0.3.1/install.sh | bash
 ```
+
+### Network isolation
+
+skquad fences agents, tools, the browser and the terminal with NetworkPolicy,
+which only works if the cluster's network plugin enforces it. The tool gateway
+tests that all the time, and the operator asks it for the answer.
+`spec.networkPolicy` says what to do with it:
+
+| Value | On a cluster that does not enforce NetworkPolicy |
+| --- | --- |
+| `Auto` (default) | Removes the policies and runs **without isolation**, with a warning |
+| `Required` | Keeps the policies; the platform does not become ready |
+| `Disabled` | Never creates policies, on any cluster |
+
+Without isolation everything works, but agents and tools can reach each other
+and the rest of the cluster, so use it for development only. Set `Required` in
+production. The warning is in the `NetworkPolicyEnforced` condition, a
+Kubernetes event, the operator's log and the output of `install.sh`, and
+`kubectl get skquadplatform` shows it as `ISOLATED`.
+
+The answer is kept once given. After you install a plugin that enforces
+NetworkPolicy, set `Required` to turn isolation on. With the tool gateway
+switched off there is nothing to ask, so `Auto` keeps the policies.
 
 ### Cluster network ranges
 

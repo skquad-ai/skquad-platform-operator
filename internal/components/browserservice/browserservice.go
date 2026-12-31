@@ -122,6 +122,13 @@ func (r reconciler) ensureBrowserPolicies(
 ) error {
 	ns := platform.BrowserNamespaceName(p)
 
+	if !platform.NetworkPoliciesCreated(p) {
+		return components.DeletePolicies(ctx, r.Runtime, ns,
+			platform.BrowserServiceName(p)+"-default-deny",
+			platform.BrowserServiceName(p)+"-ingress",
+			platform.BrowserServiceName(p)+"-egress-via-proxy")
+	}
+
 	deny := &networkingv1.NetworkPolicy{
 		ObjectMeta: metav1.ObjectMeta{Name: platform.BrowserServiceName(p) + "-default-deny", Namespace: ns},
 	}

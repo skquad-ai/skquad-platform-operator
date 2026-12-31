@@ -72,7 +72,11 @@ func (r reconciler) reconcileToolPlane(
 		return false, false, err
 	}
 
-	canaryReady, err = r.reconcileFenceCanary(ctx, p)
+	if platform.NetworkIsolated(p) {
+		canaryReady, err = r.reconcileFenceCanary(ctx, p)
+	} else {
+		err = r.removeFenceCanary(ctx, p)
+	}
 	if err != nil {
 		return false, false, err
 	}
@@ -84,21 +88,39 @@ func (r reconciler) reconcileToolPlane(
 func (r reconciler) removeToolPlane(
 	ctx context.Context, p *platformv1alpha1.SkquadPlatform,
 ) error {
-	gw, canary := platform.ToolGatewayName(p), platform.FenceCanaryName(p)
+	gw := platform.ToolGatewayName(p)
 	if err := components.DeleteOwned(ctx, r.Runtime, p, gw,
 		&appsv1.Deployment{}, &corev1.Service{}, &corev1.ServiceAccount{}); err != nil {
 		return err
 	}
+	if err := components.DeletePolicies(ctx, r.Runtime, p.Namespace, gw+"-ingress", gw+"-egress"); err != nil {
+		return err
+	}
+	return r.removeFenceCanary(ctx, p)
+}
+
+func (r reconciler) removeFenceCanary(
+	ctx context.Context, p *platformv1alpha1.SkquadPlatform,
+) error {
+	canary := platform.FenceCanaryName(p)
 	if err := components.DeleteOwned(ctx, r.Runtime, p, canary,
 		&appsv1.Deployment{}, &corev1.Service{}, &policyv1.PodDisruptionBudget{}); err != nil {
 		return err
 	}
-	for _, name := range []string{gw + "-ingress", gw + "-egress", canary + "-ingress"} {
-		if err := components.DeleteOwned(ctx, r.Runtime, p, name, &networkingv1.NetworkPolicy{}); err != nil {
-			return err
-		}
+	return components.DeletePolicies(ctx, r.Runtime, p.Namespace, canary+"-ingress")
+}
+
+func boundaryEnv(p *platformv1alpha1.SkquadPlatform) []corev1.EnvVar {
+	if !platform.NetworkIsolated(p) {
+		return []corev1.EnvVar{{Name: "SKQUAD_TOOL_GATEWAY_BOUNDARY_VERIFIER", Value: "static"}}
 	}
-	return nil
+	return []corev1.EnvVar{
+		{Name: "SKQUAD_TOOL_GATEWAY_BOUNDARY_VERIFIER", Value: "probe"},
+		{Name: "SKQUAD_TOOL_GATEWAY_BOUNDARY_CANARY", Value: fenceCanaryProbeTargets(p)},
+		{Name: "SKQUAD_TOOL_GATEWAY_BOUNDARY_PROBE_INTERVAL", Value: "10s"},
+		{Name: "SKQUAD_TOOL_GATEWAY_BOUNDARY_PROBE_TIMEOUT", Value: "2s"},
+		{Name: "SKQUAD_TOOL_GATEWAY_BOUNDARY_PROBE_REQUIRED", Value: "3"},
+	}
 }
 
 func (r reconciler) ensureToolGatewayServiceAccount(
@@ -178,6 +200,10 @@ func (r reconciler) ensureToolGatewayService(
 func (r reconciler) ensureToolGatewayPolicies(
 	ctx context.Context, p *platformv1alpha1.SkquadPlatform,
 ) error {
+	if !platform.NetworkPoliciesCreated(p) {
+		gw := platform.ToolGatewayName(p)
+		return components.DeletePolicies(ctx, r.Runtime, p.Namespace, gw+"-ingress", gw+"-egress")
+	}
 	egress := &networkingv1.NetworkPolicy{
 		ObjectMeta: metav1.ObjectMeta{Name: platform.ToolGatewayName(p) + "-egress", Namespace: p.Namespace},
 	}
@@ -336,13 +362,9 @@ func (r reconciler) ensureToolGatewayDeployment(
 			{Name: "SKQUAD_CP_INTERNAL_URL", Value: platform.ApiServerInternalURL(p)},
 			{Name: "SKQUAD_CP_TOKEN_FILE", Value: cpTokenPath},
 			{Name: "SKQUAD_TOOL_GATEWAY_AUDIT_SINK", Value: "stdout"},
-			{Name: "SKQUAD_TOOL_GATEWAY_BOUNDARY_VERIFIER", Value: "probe"},
-			{Name: "SKQUAD_TOOL_GATEWAY_BOUNDARY_CANARY", Value: fenceCanaryProbeTargets(p)},
-			{Name: "SKQUAD_TOOL_GATEWAY_BOUNDARY_PROBE_INTERVAL", Value: "10s"},
-			{Name: "SKQUAD_TOOL_GATEWAY_BOUNDARY_PROBE_TIMEOUT", Value: "2s"},
-			{Name: "SKQUAD_TOOL_GATEWAY_BOUNDARY_PROBE_REQUIRED", Value: "3"},
 			components.OptionalSecretEnv("SKQUAD_GATEWAY_INTERNAL_TOKEN", tokenName, tokenKey),
 		}
+		env = append(env, boundaryEnv(p)...)
 		if platform.BrowserServiceEnabled(p) {
 			env = append(env,
 				components.OptionalSecretEnv("SKQUAD_BROWSER_INTERNAL_TOKEN", platform.BrowserTokenSecretName(p), "token"))

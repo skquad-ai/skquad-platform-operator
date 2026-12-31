@@ -18,6 +18,7 @@ spec:
     # enabled instead.
     adminGroups:
       - skquad-admins
+  networkPolicy: Required
   database:
     mode: Bundled
     bundled:

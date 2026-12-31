@@ -23,7 +23,7 @@ spec:
   # The standard profile wants an embedder, but upstream publishes the image
   # for linux/amd64 only, so on arm64 it sits in ImagePullBackOff and the
   # platform never reaches Ready. Off here rather than dropping to minimal,
-  # which would also take the web console away.
+  # which would also take the browser and terminal services away.
   components:
     embedder:
       enabled: false

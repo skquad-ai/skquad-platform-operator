@@ -57,6 +57,9 @@ func (c ToolPlane) Reconcile(
 	if err != nil {
 		return nil, err
 	}
+	if !platform.NetworkIsolated(p) {
+		return []components.Status{{Name: platform.ComponentToolGateway, Ready: toolReady}}, nil
+	}
 	statuses := []components.Status{
 		{Name: platform.ComponentFenceCanary, Ready: canaryReady},
 		{Name: platform.ComponentToolGateway, Ready: toolReady},
@@ -98,24 +101,32 @@ func (r reconciler) canaryStuck(
 	}
 	return fmt.Sprintf("the fence canary has not passed in %s. It passes only once the egress "+
 		"NetworkPolicy provably blocks traffic, so either its pods are not running, or the CNI "+
-		"does not enforce NetworkPolicy — kind's and minikube's defaults do not. Without "+
-		"enforcement the tool gateway stays unready: install an enforcing CNI, or use the "+
-		"minimal profile, which has no tool plane.", waited)
+		"does not enforce NetworkPolicy. Without "+
+		"enforcement the tool gateway stays unready: install an enforcing CNI, or set "+
+		"spec.networkPolicy to Auto to run without isolation, for development only.", waited)
 }
 
-func (r reconciler) canaryOutsideClusterCIDRs(
-	ctx context.Context, p *platformv1alpha1.SkquadPlatform,
-) (string, error) {
+func (r reconciler) canaryIPs(ctx context.Context, p *platformv1alpha1.SkquadPlatform) ([]string, error) {
 	var pods corev1.PodList
 	if err := r.List(ctx, &pods, client.InNamespace(p.Namespace),
 		client.MatchingLabels(platform.SelectorFor(p, platform.ComponentFenceCanary))); err != nil {
-		return "", err
+		return nil, err
 	}
 	var ips []string
 	for _, pod := range pods.Items {
 		for _, ip := range pod.Status.PodIPs {
 			ips = append(ips, ip.IP)
 		}
+	}
+	return ips, nil
+}
+
+func (r reconciler) canaryOutsideClusterCIDRs(
+	ctx context.Context, p *platformv1alpha1.SkquadPlatform,
+) (string, error) {
+	ips, err := r.canaryIPs(ctx, p)
+	if err != nil {
+		return "", err
 	}
 	cidrs := platform.ClusterCIDRs(p)
 	outside := OutsideCIDRs(cidrs, ips)
@@ -178,6 +189,7 @@ func (r reconciler) gatewayStuck(
 	return fmt.Sprintf("the tool gateway has not become ready in %s although the fence canary is "+
 		"running. The gateway is ready only once it cannot reach the canary, so either the CNI "+
 		"does not enforce NetworkPolicy, or spec.components.toolGateway.clusterCIDRs %v do not "+
-		"cover this cluster's pod and service networks. See: kubectl -n %s logs deploy/%s",
+		"cover this cluster's pod and service networks. See: kubectl -n %s logs deploy/%s. To run "+
+		"without isolation, for development only, set spec.networkPolicy to Auto.",
 		waited, platform.ClusterCIDRs(p), p.Namespace, platform.ToolGatewayName(p))
 }

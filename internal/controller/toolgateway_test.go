@@ -422,9 +422,10 @@ var _ = Describe("Tool plane", func() {
 			}
 		})
 
-		It("skips the tool plane and still brings the console", func() {
+		It("skips a switched-off tool plane and still brings the console", func() {
 			p := validPlatform(name)
 			p.Spec.Profile = platformv1alpha1.ProfileMinimal
+			p.Spec.Components.ToolGateway.Enabled = ptr.To(false)
 			Expect(k8sClient.Create(ctx, p)).To(Succeed())
 			march()
 
@@ -439,7 +440,7 @@ var _ = Describe("Tool plane", func() {
 			Expect(hasURL).To(BeFalse())
 		})
 
-		It("tears the tool plane down when the profile drops to minimal", func() {
+		It("tears the tool plane down when it is switched off", func() {
 			Expect(k8sClient.Create(ctx, validPlatform(name))).To(Succeed())
 			march()
 
@@ -448,7 +449,7 @@ var _ = Describe("Tool plane", func() {
 
 			var p platformv1alpha1.SkquadPlatform
 			Expect(k8sClient.Get(ctx, key, &p)).To(Succeed())
-			p.Spec.Profile = platformv1alpha1.ProfileMinimal
+			p.Spec.Components.ToolGateway.Enabled = ptr.To(false)
 			Expect(k8sClient.Update(ctx, &p)).To(Succeed())
 			_, err := reconcileOnce(ctx, key)
 			Expect(err).NotTo(HaveOccurred())

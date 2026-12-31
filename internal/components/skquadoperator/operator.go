@@ -168,6 +168,9 @@ func skquadOperatorEnv(p *platformv1alpha1.SkquadPlatform) []corev1.EnvVar {
 		{Name: platform.EnvControlPlaneURL, Value: platform.ApiServerURL(p)},
 		{Name: "SKQUAD_EMBEDDER_NAMESPACE", Value: p.Namespace},
 	}
+	if !platform.NetworkIsolated(p) {
+		env = append(env, corev1.EnvVar{Name: "SKQUAD_NETPOL_GUARD_ENABLED", Value: "false"})
+	}
 	if platform.BrowserServiceEnabled(p) {
 		env = append(env,
 			corev1.EnvVar{Name: "SKQUAD_BROWSER_NAMESPACE", Value: platform.BrowserNamespaceName(p)},

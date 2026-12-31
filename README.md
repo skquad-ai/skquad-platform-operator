@@ -41,7 +41,8 @@ Squad and Agent resources ──► skquad operator ──► per-squad namespac
 ```
 
 Each phase waits for the one it depends on. The resource's status shows the
-current phase, how many components are ready, and why a phase failed.
+current phase, how many components are ready, whether the network is isolated,
+and why a phase failed.
 
 Two operators are involved. The **platform operator** (this repository)
 installs the platform. The **skquad operator** (upstream) is one of the things
@@ -55,21 +56,20 @@ it installs, and reconciles squads and agents.
 | **Phase** | A step of the install, applied only when its dependencies are ready. |
 | **Auth mode** | How people sign in: `token` (default, a Kubernetes token), `oidc` (an identity provider) or `dev` (no login). |
 | **Profile** | The component set: `minimal` or `standard`. |
+| **Network isolation** | Whether NetworkPolicy fences agents and tools: `spec.networkPolicy` is `Required` (default), `Auto` or `Disabled`. |
 | **Component override** | `spec.components.<name>.enabled` turns one component on or off, whatever the profile says. |
 
 ## Profiles
 
-There are two profiles. `minimal` is the smallest thing that is still a
-platform — the console and agents work, and it needs no NetworkPolicy
-enforcement, so it installs on any CNI, kind and minikube included. That is
-true of `minimal` only: `standard` needs a CNI that enforces NetworkPolicy
-and the cluster's own network ranges, described under
-[Cluster network ranges](#cluster-network-ranges).
-`standard` is the whole platform: the tool gateway, whose fence canary only
-passes on a CNI that enforces NetworkPolicy, memory search, and the
-quarantined services -- a shared browser and a terminal service, each in a
-namespace of its own that default-deny policies seal off, with an HTTP proxy
-as the browser's only way out.
+There are two profiles. `minimal` is the smallest platform: the console, agents
+and the tool gateway that gives them tools. `standard` is the whole platform,
+adding memory search and the quarantined services -- a shared browser and a
+terminal service, each in a namespace of its own that default-deny policies
+seal off, with an HTTP proxy as the browser's only way out.
+
+Both work best on a CNI that enforces NetworkPolicy, such as Calico or Cilium;
+k3s and recent kind and minikube do too. See
+[Network isolation](#network-isolation) for what happens on one that does not.
 
 | Component | What it does | `minimal` | `standard` (default) |
 | --- | --- | :---: | :---: |
@@ -77,7 +77,7 @@ as the browser's only way out.
 | API server | The control plane | ✓ | ✓ |
 | LiteLLM gateway | One door to every LLM provider | ✓ | ✓ |
 | Web console | The UI | ✓ | ✓ |
-| Tool gateway | MCP tools for agents | | ✓ |
+| Tool gateway | MCP tools for agents | ✓ | ✓ |
 | Embedder | Vector embeddings for memory search (amd64 only) | | ✓ |
 | Browser service | Shared headless browser, quarantined, egress via proxy only | | ✓ |
 | Terminal service | SSH sessions via short-lived step-ca certificates, quarantined | | ✓ |
@@ -118,7 +118,8 @@ empty reaches nothing.
 You need:
 
 - **Kubernetes** and **kubectl** with permission to create CRDs and cluster
-  roles. The network plugin should enforce NetworkPolicy.
+  roles. The network plugin should enforce
+  [NetworkPolicy](#network-isolation).
 - **A default StorageClass** for PostgreSQL and the agent workspaces.
 - **amd64 nodes** for the embedder, which upstream publishes for amd64 only.
   `install.sh` turns it off when it finds none.
@@ -129,8 +130,9 @@ curl -fsSL https://github.com/skquad-ai/skquad-platform-operator/releases/latest
 ```
 
 The script installs the operator, the `Squad` and `Agent` CRDs and a platform
-in the `skquad` namespace, then waits for it to be ready. It asks before it
-changes anything. The default is **token mode**: you sign in to the console
+in the `skquad` namespace, then waits for it to be ready, and warns if the
+platform runs [without network isolation](#network-isolation). It asks before
+it changes anything. The default is **token mode**: you sign in to the console
 with a Kubernetes token, no identity provider needed. Token mode needs skquad
 **0.2.715 or later** (the default, `latest`, is fine).
 
@@ -154,6 +156,57 @@ on one version, name it in the URL:
 ```sh
 curl -fsSL https://github.com/skquad-ai/skquad-platform-operator/releases/download/v0.3.1/install.sh | bash
 ```
+
+### Network isolation
+
+skquad fences agents, tools, the browser and the terminal with NetworkPolicy,
+which only works if the cluster's network plugin enforces it. The tool gateway
+tests that all the time, and the operator asks it for the answer.
+`spec.networkPolicy` says what to do with it:
+
+| Value | On a cluster that does not enforce NetworkPolicy |
+| --- | --- |
+| `Required` (default) | The platform waits, and does not become ready until the policies work |
+| `Auto` (what `install.sh` sets) | Runs **without isolation**, with a warning |
+| `Disabled` | Never creates the policies, on any cluster |
+
+Without isolation the platform still installs, but agents, tools, the browser
+and the terminal can reach each other, the database and the rest of the
+cluster, so use it for development only. For production, install with
+`--network-policy Required`, or set it on the resource:
+
+```yaml
+spec:
+  networkPolicy: Required
+```
+
+`Auto` decides carefully, because it gives up a safeguard. The gateway must
+get through to a pod that its policy forbids every time it is asked, for three
+minutes. Once the gateway has shown that the policies work, `Auto` never gives
+them up, and a platform that an older operator made ready with a tool gateway
+counts as proven. When it does decide the policies have no effect:
+
+- The policies stay in place.
+- It switches off the two upstream checks that wait for enforcement, the tool
+  gateway's fence probe and the agents' `netpol-guard`, because neither could
+  ever pass.
+- It does not ask again. After you install a plugin that enforces
+  NetworkPolicy, set `Required` to turn the checks back on.
+
+To see which one you have:
+
+```sh
+kubectl -n skquad get skquadplatform skquad
+```
+
+`ISOLATED` is `True` when the policies work, `False` when skquad runs without
+isolation, and `Unknown` until the tool gateway has shown either. The
+`NetworkPolicyEnforced` condition says why. When it is `False` the operator
+also writes a warning event and a log line.
+
+Only the tool gateway can tell. If you switch it off, `ISOLATED` stays
+`Unknown`, and on a cluster that does not enforce NetworkPolicy agents do not
+start: use `Disabled` there.
 
 ### Cluster network ranges
 
@@ -208,6 +261,20 @@ kubectl -n skquad create token skquad-admin --audience=skquad-console --duration
 The install script prints this command, and the sign-in screen shows it too.
 In token mode the console forwards `/api/v1` to the API server itself, so this
 one port-forward is a complete working install -- no ingress needed.
+
+### Upgrade
+
+Back up the database first, because skquad's migrations only go forward. Then
+run the install script again with the options you installed with: what you
+leave out goes back to its default. It keeps the cluster network ranges.
+
+The script also keeps `spec.networkPolicy`. Coming from v0.3.1 or earlier,
+nothing changes for an existing platform:
+
+- It gets `spec.networkPolicy: Required`, which is how it already behaved.
+- A `minimal` platform stays without the tool gateway that new ones get. To
+  add it, set `spec.components.toolGateway.enabled: true`, and the
+  [cluster network ranges](#cluster-network-ranges) unless the cluster is k3s.
 
 ### Remove it
 
@@ -290,6 +357,11 @@ Each release attaches an `install.yaml` that installs the operator alone:
 kubectl apply -f https://github.com/skquad-ai/skquad-platform-operator/releases/latest/download/install.yaml
 ```
 
+You then apply the `Squad` and `Agent` CRDs and a `SkquadPlatform` yourself.
+Set its [cluster network ranges](#cluster-network-ranges) unless the cluster is
+k3s. It waits for a cluster that enforces NetworkPolicy unless you set
+[`spec.networkPolicy`](#network-isolation) to `Auto`.
+
 ## Development
 
 You need the Go version in [`go.mod`](go.mod), Docker and `make`.
@@ -301,6 +373,7 @@ make run                   # run the operator against your kubeconfig's cluster
 make docker-build IMG=<registry>/skquad-platform-operator:tag
 make deploy IMG=<registry>/skquad-platform-operator:tag
 make test-e2e              # needs Kind
+test/agent/run.py isolated # has an agent answer a message on an installed platform
 ```
 
 CI also checks that the operator and the upstream chart set the same
@@ -326,7 +399,9 @@ CI also checks that the operator and the upstream chart set the same
   agent pods included, is a platform admin.
 - A real deployment needs OIDC, a production PostgreSQL
   (`database.mode: External`), TLS in front of the console, a network plugin
-  that enforces NetworkPolicy, and backups.
+  that enforces NetworkPolicy with `spec.networkPolicy: Required`, and backups.
+- **`ISOLATED` `False` means nothing fences the agents.** Do not run untrusted
+  agents or share such a cluster.
 - The operator holds broad cluster permissions, because it must hold every
   permission it grants to the components it installs.
 

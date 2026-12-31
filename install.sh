@@ -22,6 +22,10 @@
 #   SKQUAD_OIDC_ADMIN_GROUPS  comma-separated group claims (oidc mode)
 #   SKQUAD_CLUSTER_CIDRS  in-cluster ranges the tool gateway must not
 #                         reach, comma-separated          (default: detected)
+#   SKQUAD_NETWORK_POLICY Required | Auto | Disabled. Auto runs without
+#                         network isolation if the cluster cannot enforce it,
+#                         with a warning. Use Required in production
+#                         (default: Auto, or what the platform already has)
 #   SKQUAD_OPERATOR_IMAGE override the operator image
 #   SKQUAD_REF            release tag to install, or 'latest'. A script
 #                         downloaded from a release defaults to that release
@@ -50,6 +54,7 @@ OIDC_AUDIENCE="${SKQUAD_OIDC_AUDIENCE:-}"
 OIDC_ADMIN_GROUPS="${SKQUAD_OIDC_ADMIN_GROUPS:-}"
 OPERATOR_IMAGE="${SKQUAD_OPERATOR_IMAGE:-}"
 CLUSTER_CIDRS="${SKQUAD_CLUSTER_CIDRS:-}"
+NETWORK_POLICY="${SKQUAD_NETWORK_POLICY:-}"
 REF="${SKQUAD_REF:-$DEFAULT_REF}"
 CRDS_REF="${SKQUAD_CRDS_REF:-$DEFAULT_CRDS_REF}"
 MANIFEST="${SKQUAD_MANIFEST:-}"
@@ -68,6 +73,7 @@ while [ $# -gt 0 ]; do
     --embedder)    EMBEDDER="$2";    shift 2 ;;
     --auth-mode)   AUTH_MODE="$2";   shift 2 ;;
     --cluster-cidrs) CLUSTER_CIDRS="$2"; shift 2 ;;
+    --network-policy) NETWORK_POLICY="$2"; shift 2 ;;
     --ref)         REF="$2";         shift 2 ;;
     --manifest)    MANIFEST="$2";    shift 2 ;;
     --timeout)     TIMEOUT="$2";     shift 2 ;;
@@ -116,6 +122,11 @@ case "$PROFILE" in
   *) die "SKQUAD_PROFILE must be 'minimal' or 'standard', got '$PROFILE'" ;;
 esac
 
+case "$NETWORK_POLICY" in
+  ""|Required|Auto|Disabled) ;;
+  *) die "SKQUAD_NETWORK_POLICY must be 'Required', 'Auto' or 'Disabled', got '$NETWORK_POLICY'" ;;
+esac
+
 if [ "$AUTH_MODE" = "token" ]; then
   case "$VERSION" in
     [0-9]*.[0-9]*.[0-9]*)
@@ -148,6 +159,12 @@ fi
 
 confirm "Install skquad into context '${CONTEXT}', namespace '${NAMESPACE}'?" \
   "no terminal to confirm on; set SKQUAD_YES=1 if you are sure about context '${CONTEXT}'"
+
+if ! kubectl get nodes -o jsonpath='{range .items[*]}{range .status.conditions[?(@.type=="Ready")]}{.status}{"\n"}{end}{end}' 2>/dev/null \
+  | grep -q True; then
+  warn "  No node is Ready, so nothing can start yet. A new cluster often lacks a"
+  warn "  network plugin (CNI): install one, such as Calico or Cilium. Carrying on."
+fi
 
 step "Installing the operator"
 if [ -z "$MANIFEST" ]; then
@@ -274,29 +291,39 @@ valid_cidrs() {
 }
 
 step "Creating the platform"
-if [ "$PROFILE" = "standard" ]; then
-  if [ -n "$CLUSTER_CIDRS" ]; then
-    CLUSTER_CIDRS="${CLUSTER_CIDRS// /}"
-    valid_cidrs "$CLUSTER_CIDRS" \
-      || die "SKQUAD_CLUSTER_CIDRS must be ranges such as 10.244.0.0/16,10.96.0.0/12, got '$CLUSTER_CIDRS'"
-    cidrs_source="as you set them"
-  else
-    CLUSTER_CIDRS="$(kubectl -n "$NAMESPACE" get skquadplatform "$PLATFORM_NAME" \
-      -o jsonpath='{range .spec.components.toolGateway.clusterCIDRs[*]}{@}{"\n"}{end}' 2>/dev/null \
-      | paste -sd, - || true)"
-    cidrs_source="kept from the existing platform"
-    if [ -z "$CLUSTER_CIDRS" ]; then
-      detect_cluster_cidrs
-      CLUSTER_CIDRS="$SUGGESTED_CIDRS"
-      cidrs_source="detected from this cluster"
-      [ "$CLUSTER_CIDRS" != "$DEFAULT_CLUSTER_CIDRS" ] || cidrs_source="the defaults"
-    fi
+if [ -n "$CLUSTER_CIDRS" ]; then
+  CLUSTER_CIDRS="${CLUSTER_CIDRS// /}"
+  valid_cidrs "$CLUSTER_CIDRS" \
+    || die "SKQUAD_CLUSTER_CIDRS must be ranges such as 10.244.0.0/16,10.96.0.0/12, got '$CLUSTER_CIDRS'"
+  cidrs_source="as you set them"
+else
+  CLUSTER_CIDRS="$(kubectl -n "$NAMESPACE" get skquadplatform "$PLATFORM_NAME" \
+    -o jsonpath='{range .spec.components.toolGateway.clusterCIDRs[*]}{@}{"\n"}{end}' 2>/dev/null \
+    | paste -sd, - || true)"
+  cidrs_source="kept from the existing platform"
+  if [ -z "$CLUSTER_CIDRS" ]; then
+    detect_cluster_cidrs
+    CLUSTER_CIDRS="$SUGGESTED_CIDRS"
+    cidrs_source="detected from this cluster"
+    [ "$CLUSTER_CIDRS" != "$DEFAULT_CLUSTER_CIDRS" ] || cidrs_source="the defaults"
   fi
-  say "  The tool gateway may reach the internet, but not these in-cluster ranges:"
-  say "    ${bold}${CLUSTER_CIDRS}${off} ${dim}(${cidrs_source})${off}"
-  say "${dim}  Change them later in spec.components.toolGateway.clusterCIDRs.${off}"
-  [ "$CLUSTER_CIDRS" != "$DEFAULT_CLUSTER_CIDRS" ] || CLUSTER_CIDRS=""
 fi
+say "  The tool gateway may reach the internet, but not these in-cluster ranges:"
+say "    ${bold}${CLUSTER_CIDRS}${off} ${dim}(${cidrs_source})${off}"
+say "${dim}  Change them later in spec.components.toolGateway.clusterCIDRs.${off}"
+[ "$CLUSTER_CIDRS" != "$DEFAULT_CLUSTER_CIDRS" ] || CLUSTER_CIDRS=""
+
+if [ -z "$NETWORK_POLICY" ]; then
+  if kubectl -n "$NAMESPACE" get skquadplatform "$PLATFORM_NAME" >/dev/null 2>&1; then
+    NETWORK_POLICY="$(kubectl -n "$NAMESPACE" get skquadplatform "$PLATFORM_NAME" \
+      -o jsonpath='{.spec.networkPolicy}' 2>/dev/null || true)"
+    NETWORK_POLICY="${NETWORK_POLICY:-Required}"
+  else
+    NETWORK_POLICY=Auto
+  fi
+fi
+say "  Network isolation: ${bold}${NETWORK_POLICY}${off} ${dim}(spec.networkPolicy; use Required in production)${off}"
+
 kubectl create namespace "$NAMESPACE" --dry-run=client -o yaml | kubectl apply -f - >/dev/null
 
 {
@@ -310,6 +337,7 @@ spec:
   version: ${VERSION}
   profile: ${PROFILE}
   authMode: ${AUTH_MODE}
+  networkPolicy: ${NETWORK_POLICY}
 YAML
   [ -n "$REGISTRY" ] && printf '  registry: %s\n' "$REGISTRY"
   if [ "$AUTH_MODE" = "dev" ]; then
@@ -393,6 +421,16 @@ if [ "${phase:-}" != "Ready" ]; then
   warn "    kubectl -n ${NAMESPACE} get skquadplatform ${PLATFORM_NAME} -o yaml"
   warn "    kubectl -n ${NAMESPACE} get pods"
   exit 1
+fi
+
+isolated="$(kubectl -n "$NAMESPACE" get skquadplatform "$PLATFORM_NAME" \
+  -o jsonpath='{.status.conditions[?(@.type=="NetworkPolicyEnforced")].status}' 2>/dev/null || true)"
+if [ "$isolated" = "False" ]; then
+  detail="$(kubectl -n "$NAMESPACE" get skquadplatform "$PLATFORM_NAME" \
+    -o jsonpath='{.status.conditions[?(@.type=="NetworkPolicyEnforced")].message}' 2>/dev/null || true)"
+  warn ""
+  warn "  ${bold}WARNING: no network isolation.${off}${yellow}"
+  printf '%s\n' "$detail" | fold -s -w 74 | while IFS= read -r line; do warn "  $line"; done
 fi
 
 step "skquad is ready"

@@ -21,6 +21,7 @@ import (
 	"errors"
 	"fmt"
 	"strings"
+	"sync"
 	"time"
 
 	appsv1 "k8s.io/api/apps/v1"
@@ -32,6 +33,7 @@ import (
 	metav1 "k8s.io/apimachinery/pkg/apis/meta/v1"
 	"k8s.io/apimachinery/pkg/runtime"
 	"k8s.io/apimachinery/pkg/types"
+	"k8s.io/client-go/tools/events"
 	ctrl "sigs.k8s.io/controller-runtime"
 	"sigs.k8s.io/controller-runtime/pkg/client"
 	"sigs.k8s.io/controller-runtime/pkg/controller/controllerutil"
@@ -56,7 +58,15 @@ const requeueWhilePending = 10 * time.Second
 
 type SkquadPlatformReconciler struct {
 	client.Client
-	Scheme *runtime.Scheme
+	Scheme   *runtime.Scheme
+	Recorder events.EventRecorder
+
+	// FenceVerdict replaces the question to the live tool gateway in tests.
+	FenceVerdict func(context.Context, *platformv1alpha1.SkquadPlatform) (toolplane.Verdict, error)
+	Now          func() time.Time
+
+	unblockedMu   sync.Mutex
+	unblockedRuns map[types.UID]unblocked
 }
 
 // +kubebuilder:rbac:groups=platform.skquad.ai,resources=skquadplatforms,verbs=get;list;watch;create;update;patch;delete
@@ -84,6 +94,7 @@ type SkquadPlatformReconciler struct {
 // +kubebuilder:rbac:groups=autoscaling,resources=horizontalpodautoscalers,verbs=get;list;watch;create;update;patch;delete
 // +kubebuilder:rbac:groups="",resources=pods/log,verbs=get
 // +kubebuilder:rbac:groups="",resources=events,verbs=get;list
+// +kubebuilder:rbac:groups=events.k8s.io,resources=events,verbs=create;patch;update
 // +kubebuilder:rbac:groups=argoproj.io,resources=applications,verbs=get;list;patch
 
 func (r *SkquadPlatformReconciler) Reconcile(ctx context.Context, req ctrl.Request) (ctrl.Result, error) {
@@ -175,9 +186,18 @@ func (r *SkquadPlatformReconciler) reconcilePhases(ctx context.Context, req ctrl
 		}
 	}
 
+	if err := r.keepWithoutToolGateway(ctx, &plat); err != nil {
+		return ctrl.Result{}, err
+	}
+
 	status := &statusBuilder{}
 
 	for _, ph := range r.phases() {
+		if ph.name == platformv1alpha1.PhaseToolPlane {
+			if err := r.checkNetwork(ctx, &plat); err != nil {
+				return ctrl.Result{}, fmt.Errorf("network check: %w", err)
+			}
+		}
 		phaseReady := true
 		for _, entry := range ph.entries {
 			if !entry.c.Enabled(&plat) {
@@ -292,6 +312,9 @@ func (r *SkquadPlatformReconciler) finish(
 		meta.Status = metav1.ConditionTrue
 		meta.Reason = "AllComponentsReady"
 		meta.Message = "every component reports ready"
+		if !platform.NetworkIsolated(p) {
+			meta.Message += ", without network isolation"
+		}
 	}
 	progress := metav1.Condition{
 		Type:               platformv1alpha1.ConditionDegraded,

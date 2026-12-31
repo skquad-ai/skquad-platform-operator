@@ -32,6 +32,9 @@ spec:
     - jsonPath: .status.componentsReady
       name: Ready
       type: string
+    - jsonPath: .status.conditions[?(@.type=="NetworkPolicyEnforced")].status
+      name: Isolated
+      type: string
     - jsonPath: .metadata.creationTimestamp
       name: Age
       type: date
@@ -1209,8 +1212,8 @@ spec:
                       enabled:
                         description: |-
                           Enabled overrides the profile. nil follows it. The gateway and its
-                          fence canary come and go together, and they need a CNI that enforces
-                          NetworkPolicy.
+                          fence canary come and go together, except that the canary is left out
+                          when the platform runs without NetworkPolicy (see spec.networkPolicy).
                         type: boolean
                       fenceCanary:
                         description: FenceCanary sizes the probe target that proves
@@ -1625,6 +1628,20 @@ spec:
                 required:
                 - acknowledgeInsecure
                 type: object
+              networkPolicy:
+                default: Required
+                description: |-
+                  NetworkPolicy decides what happens on a cluster whose network plugin
+                  does not enforce NetworkPolicy. Required waits: the tool gateway stays
+                  unready until the policies work. Auto keeps the policies but stops
+                  waiting for them once the tool gateway has shown for several minutes
+                  that they have no effect, so skquad runs without isolation. Disabled
+                  never creates them.
+                enum:
+                - Auto
+                - Required
+                - Disabled
+                type: string
               oidc:
                 properties:
                   adminGroups:

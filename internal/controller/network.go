@@ -170,10 +170,10 @@ func (r *SkquadPlatformReconciler) networkCondition(
 		return waiting, nil
 	}
 
-	// Operators before this check needed a passing fence for both of these.
-	_, canary := reported(p, platform.ComponentFenceCanary)
-	_, gateway := reported(p, platform.ComponentToolGateway)
-	if current == nil && canary && gateway {
+	// Operators before this check needed a passing fence for both to be ready.
+	_, canaryReady := reported(p, platform.ComponentFenceCanary)
+	_, gatewayReady := reported(p, platform.ComponentToolGateway)
+	if current == nil && canaryReady && gatewayReady {
 		return blocked, nil
 	}
 

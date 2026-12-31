@@ -237,6 +237,32 @@ var _ = Describe("Network isolation", func() {
 		Expect(verifier()).To(Equal("probe"))
 	})
 
+	DescribeTable("does not trust an older operator whose fence never passed",
+		func(canaryReady, gatewayReady bool) {
+			create("")
+			toToolPlane()
+			p := get()
+			p.Status.Conditions = nil
+			p.Status.Phase = platformv1alpha1.PhaseToolPlane
+			p.Status.Components = []platformv1alpha1.ComponentState{
+				{Name: "fence-canary", Ready: canaryReady}, {Name: "tool-gateway", Ready: gatewayReady},
+			}
+			Expect(k8sClient.Status().Update(ctx, p)).To(Succeed())
+			verdict = toolplane.NotBlocked
+			reconcileFor(10 * time.Minute)
+			Expect(enforced().Status).To(Equal(metav1.ConditionUnknown))
+			Expect(enforced().Message).To(ContainSubstring("set spec.networkPolicy to Auto"))
+
+			setMode(platformv1alpha1.NetworkPolicyAuto)
+			reconcileIt()
+			Expect(enforced().Status).To(Equal(metav1.ConditionFalse))
+			Expect(verifier()).To(Equal("static"))
+		},
+		Entry("neither is ready", false, false),
+		Entry("only the canary is ready", true, false),
+		Entry("only the gateway is ready", false, true),
+	)
+
 	It("leaves an older minimal platform without a tool gateway", func() {
 		create("")
 		pastReports("postgres", "web", "operator")
